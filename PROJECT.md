@@ -17,3 +17,7 @@ Keine installierten MCP-Server, keine zugesicherte Verbindung zu Home Assistant 
 ## Erweiterung: Private Release Contract v1
 
 Definition und Offline-Validierung von Paketmetadaten für HA- und Unraid-Kanäle. Der Vertrag ist keine eingerichtete Softwareverteilung. GitHub App, Release Bridge, HA UpdateEntity, Unraid GHCR-Authentifizierung, Releases und Installationen gehören ausdrücklich nicht zu diesem PR.
+
+## Phase 2 – nur in einem PR vorgeschlagene Bridge
+
+Eine rein lesende lokale Python-Bridge kann private GitHub-Release-Metadaten authentifizieren, Signaturen prüfen und verifizierte Release-Assets bereitstellen. Unraid-OCI-Images werden nur als Metadaten behandelt; keine Container-Aktivierung, kein GHCR-Login und keine HA-Installation. Rollout, GitHub-App-Einrichtung und signerbezogene positive Integrationstests sind gesonderte Schritte.

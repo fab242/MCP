@@ -25,3 +25,11 @@ Ein erster, nicht deployender Vertragsentwurf für versionierte private Pakete i
 Das [JSON-Schema](schemas/release-manifest-v1.schema.json), die [Beispielmanifeste](tests/fixtures/valid/) und der [Offline-Validator](tools/validate_release_manifest.py) testen ausschließlich Metadaten. Sie authentifizieren sich nicht bei GitHub und verifizieren keine digitalen Signaturen. **Ein gültiges Schema ist keine Installationsfreigabe.**
 
 Tests: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
+
+## Private Release Bridge v1 – Pull-Request-Prototyp
+
+Die [lesende Bridge-API](docs/private-delivery/BRIDGE_API.md) und das [Runbook](docs/private-delivery/BRIDGE_RUNBOOK.md) beschreiben einen lokalen, standardmäßig deaktivierten Prototyp. Keine GitHub-App, kein Secret, kein Host-Dienst und kein HA-/Unraid-Installer wird installiert.
+
+Der Bridge-Code prüft GitHub-Releases gegen den Release-Vertrag, Git-Tag-/SHA-Bindung und `sigstore verify github --offline`; heruntergeladene Binärpakete müssen den signierten Digest erfüllen. Die Sigstore-Test-Fixur stammt aus einem anderen signierten Artefakt und muss daher zwingend abgewiesen werden. Ein positiver End-to-End-Test mit einem neu genehmigten signierten GitHub-Release steht aus.
+
+Entwicklungstests: `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-bridge.lock && .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v`.

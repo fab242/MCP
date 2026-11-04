@@ -22,3 +22,15 @@
 4. Störungen: abgelaufenes Token, ungültige Signatur, fehlerhafter Digest, Offline-Verbindung, Paketabbruch und alte Cache-Daten.
 
 **Offline-Tests beweisen keine Signaturgültigkeit, keine live geprüfte Plattformkompatibilität und keinen vorhandenen Aktualisieren-Button.**
+
+## Phase 2 – Offline-Testgruppen
+
+- GitHub-App-Tokens: Rechte-Scope, Ablauf, Fehler, erneute Verwendung.
+- Release-Auswahl: stabile Tags, abgelehnte Tag-/SHA-Mismatches, ungültige Assets und unzulässige Repositories.
+- Manifeste: weiterhin bestehendes Schema v1, signaturbezogene Pflichtfelder, unveränderte signierte Bytes.
+- Sigstore: exakte CLI-Identität, SHA/Tag/Trigger, Fehler und Timeout; echter falscher Signed-Subject-Bundle wird abgelehnt.
+- SHA-256-Cache: gültige Bytes, Beschädigung, Quota, Traversal und atomare Speicherung.
+- API: Client-/Projekt-ACL, gesperrte Schreibmethoden, minimierte Gesundheitsantwort und keine Zugangsdaten.
+- PR-CI: ausschließlich Tests, keine Release-/Deployment-Secrets, keine Installation.
+
+**Offener externer Integrationstest:** Ein positiv kryptografisch verifiziertes Manifest aus einem noch gesondert zu autorisierenden GitHub-Actions-Release-Workflow ist im PR nicht verfügbar. Dies darf nicht mit gemocktem Signatur-Erfolg verwechselt werden.

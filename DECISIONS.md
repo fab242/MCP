@@ -23,3 +23,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Keine automatischen Releases, Deployments oder produktive Zugriffe durch CI.
 
 **Status:** Vorgeschlagen und gesondert zur PR-Prüfung; weitere technische Entscheidungen und jeder Merge bleiben offen.
+
+## 04.11.2026 – Private Release Bridge v1 (PR-Vorschlag)
+
+- GitHub App mit ausgewählten Repositories und `Contents: read`; kurzlebige Installationstokens werden nie an Clients weitergegeben.
+- Authentifizierte, an Projekt-ACLs gebundene GET-API; Dienst bindet ohne weitere Host-Freigabe ausschließlich an 127.0.0.1.
+- Signaturprüfung der **originalen Manifest-Bytes** über Sigstore und streng an GitHub-Workflow, SHA, Repository und Tag gebundene Identität. Fehlender gültiger Nachweis blockiert die Veröffentlichung im API-Katalog.
+- Nur Release-Assets werden nach tatsächlicher SHA-256-Prüfung ausgeliefert; private GHCR-Images bleiben Verantwortung von Unraid und bedürfen separater Digest-/Signaturprüfung.
+- Keine Geheimnisse im Repo; keine Schreib- oder Deployment-Endpunkte.
+
+**Status:** Code und Offline-Tests als PR-Vorschlag. Positiver Nachweis mit einem wirklich genehmigten signierten Release ist vor produktiver Nutzung verpflichtend.

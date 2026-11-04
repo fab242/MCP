@@ -1,0 +1,5 @@
+# Direct dependency versions pinned; transitive hashes still require a later reviewed lock.
+-r requirements-dev.txt
+requests==2.32.5
+PyJWT[crypto]==2.10.1
+sigstore==4.5.1
