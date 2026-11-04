@@ -33,3 +33,7 @@ Die [lesende Bridge-API](docs/private-delivery/BRIDGE_API.md) und das [Runbook](
 Der Bridge-Code prüft GitHub-Releases gegen den Release-Vertrag, Git-Tag-/SHA-Bindung und `sigstore verify github --offline`; heruntergeladene Binärpakete müssen den signierten Digest erfüllen. Die Sigstore-Test-Fixur stammt aus einem anderen signierten Artefakt und muss daher zwingend abgewiesen werden. Ein positiver End-to-End-Test mit einem neu genehmigten signierten GitHub-Release steht aus.
 
 Entwicklungstests: `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-bridge.lock && .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v`.
+
+## Realer Sigstore-Positivtest – PR #4
+
+Der [echte Signaturtest](docs/private-delivery/SIGSTORE_POSITIVE_TEST.md) überprüft den vorhandenen Bridge-Verifizierer mit einem unveränderten, extern signierten GitHub-Actions-Testartefakt. Er ist ein **rein kryptografischer Offline-Test**: Er verleiht der fremden Signiereridentität keine Freigabe für private MCP-Releases und veröffentlicht oder installiert nichts. Herkunft: [Test-Provenance](tests/fixtures/sigstore-positive/PROVENANCE.md).

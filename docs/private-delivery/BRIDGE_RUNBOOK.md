@@ -38,3 +38,9 @@ All three paths are illustrative. The application refuses to start without them 
 - No automatic GitHub release/asset publishing, no Docker push/pull/install and no HA operations.
 - Do not expose the loopback service through a public ingress. A later private reverse proxy must enforce TLS, client authentication, mTLS or equivalent, rate limiting and restricted ACLs.
 - The sample Sigstore bundle fixture is **not** a valid production release signature. Positive verification against a real authorized signing workflow requires a later independently approved signing source.
+
+## Realer Positivtest ohne neue Signatur
+
+Die Prüfungsanleitung und unveränderte Testherkunft stehen in [SIGSTORE_POSITIVE_TEST.md](SIGSTORE_POSITIVE_TEST.md) beziehungsweise [PROVENANCE.md](../../tests/fixtures/sigstore-positive/PROVENANCE.md). Der veröffentlichte Sigstore-Testdatensatz enthält ein öffentliches Wheel-Artefakt mit GitHub-Actions-Bundle. Für den Test dürfen weder ein eigenes GitHub-Release erzeugt noch private GitHub-App-Schlüssel eingesetzt werden.
+
+Das positive Testresultat gilt ausschließlich für die richtige öffentliche Signiereridentität. Es ersetzt weder den eigenen Release Contract v1 noch die noch ausstehende private Verifikationskette, Host-/HA-/Unraid-Bereitstellung oder Trust-Root-Pflege.

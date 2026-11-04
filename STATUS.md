@@ -25,3 +25,9 @@ Keine produktiven Änderungen, Installationen oder Geheimnisse als Bestandteil d
 - PR #2 ist bereits in main enthalten. Release Contract v1 und GitHub-PR-CI liegen vor; ihre bisherigen Tests liefen erfolgreich.
 - Der Phase-2-Code wird **nur** auf einem neuen Branch zur PR-Prüfung vorgeschlagen; weder GitHub-App-Zugang noch Bridge-Service ist eingerichtet.
 - Tests der Bridge dürfen ausschließlich offline mit Testdaten laufen. Eine echte positive Sigstore-Integration mit einer autorisierten GitHub-Release-Signatur sowie HA-/Unraid-Live-Tests stehen aus und sind **nicht** als bestanden gemeldet.
+
+## Aktueller Stand 04.11.2026 – nach Merge von PR #3 / PR #4 zum Test vorgeschlagen
+
+- Die vorherigen Abschnitte dokumentieren historische Plan-/PR-Stände. Tatsächlich sind PR #2 (Release Contract v1) und PR #3 (Read-only Bridge v1) auf `main` gemergt und ihre damaligen PR-CI-Läufe erfolgreich.
+- PR #4 ergänzt nur den **echten kryptografischen Positiv-/Negativtest** mit öffentlich signiertem Testartefakt. Das erfolgreiche reale Testergebnis muss erst in diesem PR verifiziert werden; es wird nicht vorausgesetzt.
+- Kein installierter Bridge-Dienst, keine aktive GitHub App, kein eigener privater Release-Signer und keine installierten HA-/Unraid-Updatekanäle aus diesem Code nachgewiesen.

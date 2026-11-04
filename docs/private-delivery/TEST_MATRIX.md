@@ -34,3 +34,14 @@
 - PR-CI: ausschließlich Tests, keine Release-/Deployment-Secrets, keine Installation.
 
 **Offener externer Integrationstest:** Ein positiv kryptografisch verifiziertes Manifest aus einem noch gesondert zu autorisierenden GitHub-Actions-Release-Workflow ist im PR nicht verfügbar. Dies darf nicht mit gemocktem Signatur-Erfolg verwechselt werden.
+
+## PR #4 – Unveränderter echter GitHub-Actions-Signaturnachweis
+
+- Positive Prüfung des öffentlich signierten Wheel-Artefakts per realer `sigstore verify github --offline`-CLI.
+- Positive Prüfung derselben Bytes und desselben Bundles durch `bridge.signatures.SigstoreVerifier.verify()`, ohne gemockten Erfolgsstatus.
+- Unveränderte Herkunft und SHA-256 der Testdateien nachweisen.
+- Ablehnung: manipulierte Bytes, falsches Repository, falscher Workflow, falscher Git-Commit, falscher Tag und falsches Auslöseereignis, fehlendes und beschädigtes Bundle.
+- Bestehende Regressionstests der Phasen 1 und 2 weiterhin erfolgreich.
+- Keine eigene Signierung, kein Release/Tag, keine GitHub-App-Einrichtung und keine produktiven Eingriffe.
+
+**Abnahme:** GitHub Actions muss den echten positiven Test tatsächlich mit Exit-Code 0 abschließen. Das externe Testartefakt ist kein privates Release-Manifest; dessen vollständige End-to-End-Abnahme bleibt getrennt.

@@ -24,3 +24,10 @@ Keine Installation aus einem GitHub-Commit oder Merge ableiten.
 2. Für einen *echten positiven* Sigstore-Test erst einen dafür gesondert autorisierten Release-Signer/Workflow bereitstellen; ohne den Nachweis keine produktive Auslieferung.
 3. GitHub App, Schlüsselspeicher, Client-ACLs, Trust-Root-Aktualisierung und Host-Betrieb nur nach eigenen Freigaben einrichten.
 4. Danach je getrennt genehmigtem HA-/Unraid-Pilot die native Update-Erkennung und Rollback verifizieren.
+
+## Aktueller konkreter Arbeitsstand 04.11.2026 – Sigstore-Positivtest
+
+1. PR #4 mit unveränderten öffentlichen Fixtures und echten Offline-Kryptografietests in GitHub Actions prüfen; bei Fehlern Diagnose statt Erfolg behaupten.
+2. Erst nach grüner CI den PR gesondert auf Mergefähigkeit prüfen; Merge erfordert eine eigene ausdrückliche Freigabe.
+3. Nach erfolgreichem Positivtest den späteren **eigenen privaten** Signier-/Release-Piloten separat lesend planen. Eigene Signatur, Tags, Releases, andere Repositories und Hosts bleiben unabhängig genehmigungspflichtig.
+4. Eine erfolgreiche Fremdsignatur-Prüfung darf nicht als funktionierender HA-/Unraid-Updatekanal oder als produktive Release Bridge verstanden werden.

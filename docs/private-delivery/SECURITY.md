@@ -32,3 +32,9 @@ Der Offline-Validator liest nur lokale JSON-Dateien. Kein Netz, keine Installati
 - Auslieferung beim fehlenden, fehlerhaften oder fremdsignierten Bundle ist verboten. Signaturreferenz allein reicht ausdrücklich nicht.
 - CI enthält einen negativen Test mit einem echten Sigstore-Bundle, das **nicht** dieses Manifest signiert hat. Dieser Test beweist korrekte Ablehnung; ein erfolgreicher kryptografischer Nachweis mit einer genehmigten positiven GitHub-Signatur steht aus.
 - Keine automatischen Paket-Updates, kein Netzwerk-Deployment, keine GHCR-Credentials und kein administrativer HA-/Unraid-Zugang.
+
+## Kryptografischer Positivtest mit fremder öffentlicher Testsignatur
+
+Ein reales, bereits existierendes Sigstore-Bundle aus dem öffentlichen sigstore-python-Testkorpus wird unverändert importiert. Der signierte Herausgeber ist trailofbits/rfc8785.py, **nicht** ein privates fab242-Repository. Tests verwenden nur für die Dauer der jeweiligen Verifikation diese Testidentität. Produktive Allowlist und Bridge-Einstellungen bleiben unangetastet.
+
+Ein positiver `sigstore verify github --offline`-Lauf bestätigt kryptografische Gültigkeit, signierte Datei und Zertifikats-/Workflow-Claims. Das ist weder ein autorisierter privater Release noch ein Deploymentnachweis. Negativfälle müssen falsch referenzierte Daten, Repository, Workflow, Tag, Commit, Event und Bundle abweisen. Fehlt eine gültige Trust Root, ist das Testresultat fehlgeschlagen; **keine** Vertrauensgrenzen lockern. Die spätere private Signier-Pipeline benötigt separate Genehmigungen.
