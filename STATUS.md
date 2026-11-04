@@ -13,3 +13,9 @@
 
 ## Sicherheit
 Keine produktiven Änderungen, Installationen oder Geheimnisse als Bestandteil dieses dokumentarischen Onboardings.
+
+## Private Release Contract v1 – PR-Vorschlag
+
+- Schema, Beispielmanifeste und lokaler Validator werden in einem separaten PR geprüft; erst nach eigenständiger Merge-Freigabe Teil von main.
+- Produktive Release Bridge, HA-Updater, GHCR-Registry-Anmeldung und Unraid-Updateprüfung werden nicht eingerichtet.
+- Die lokalen Offline-Tests sind nicht mit einem produktiven End-to-End-Test gleichzusetzen. Den CI-Status des PR separat prüfen.

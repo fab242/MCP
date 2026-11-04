@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "project_id": "haushaltsplan-dashboard",
+  "source_repository": "fab242/haushaltsplan-dashboard",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "version": "1.4.20",
+  "target": "unraid_container",
+  "artifact": {
+    "type": "oci_image",
+    "image": "ghcr.io/fab242/haushaltsplan-dashboard",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "signature": {
+    "type": "sigstore_bundle",
+    "artifact": "haushaltsplan-oci.sigstore.json"
+  },
+  "compatibility": {
+    "min_unraid_version": "7.0.0"
+  },
+  "activation": {
+    "restart_required": true,
+    "reload_required": false
+  },
+  "rollback": {
+    "supported": true,
+    "requires_backup": true,
+    "previous_version": "1.4.19"
+  }
+}

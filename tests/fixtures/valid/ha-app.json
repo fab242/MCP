@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "project_id": "ha-spotify-flex-app",
+  "source_repository": "fab242/ha-spotify-flex-app",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "version": "1.17.5",
+  "target": "ha_app",
+  "artifact": {
+    "type": "release_asset",
+    "asset_id": 12346,
+    "filename": "spotify-flex-app.zip",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "signature": {
+    "type": "sigstore_bundle",
+    "artifact": "spotify-flex-flow-card.sigstore.json"
+  },
+  "compatibility": {
+    "min_ha_version": "2026.10.0"
+  },
+  "activation": {
+    "restart_required": true,
+    "reload_required": false
+  },
+  "rollback": {
+    "supported": true,
+    "requires_backup": true,
+    "previous_version": "1.17.4"
+  }
+}

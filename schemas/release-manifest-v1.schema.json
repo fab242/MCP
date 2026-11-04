@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/mcp/private-release-contract/v1/schema",
+  "title": "Private Release Contract v1 (offline metadata only)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "source_repository",
+    "source_commit",
+    "version",
+    "target",
+    "artifact",
+    "signature",
+    "compatibility",
+    "activation",
+    "rollback"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
+    },
+    "source_repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "maxLength": 200
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "version": {
+      "$ref": "#/$defs/semver"
+    },
+    "target": {
+      "enum": [
+        "ha_app",
+        "ha_integration",
+        "ha_card",
+        "unraid_container"
+      ]
+    },
+    "artifact": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/release_asset"
+        },
+        {
+          "$ref": "#/$defs/oci_image"
+        }
+      ]
+    },
+    "signature": {
+      "type": "object",
+      "required": [
+        "type",
+        "artifact"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "sigstore_bundle"
+        },
+        "artifact": {
+          "$ref": "#/$defs/basename"
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_ha_version": {
+          "type": "string",
+          "pattern": "^[0-9]{4}\\.[0-9]{1,2}\\.[0-9]+$"
+        },
+        "min_unraid_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        }
+      }
+    },
+    "activation": {
+      "type": "object",
+      "required": [
+        "restart_required",
+        "reload_required"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "restart_required": {
+          "type": "boolean"
+        },
+        "reload_required": {
+          "type": "boolean"
+        }
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "required": [
+        "supported",
+        "requires_backup"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "supported": {
+          "type": "boolean"
+        },
+        "requires_backup": {
+          "type": "boolean"
+        },
+        "previous_version": {
+          "$ref": "#/$defs/semver"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\\+[0-9A-Za-z][0-9A-Za-z.-]*)?$"
+    },
+    "basename": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "release_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "asset_id",
+        "filename",
+        "digest"
+      ],
+      "properties": {
+        "type": {
+          "const": "release_asset"
+        },
+        "asset_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "filename": {
+          "$ref": "#/$defs/basename"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "oci_image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "image",
+        "digest"
+      ],
+      "properties": {
+        "type": {
+          "const": "oci_image"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 250,
+          "pattern": "^ghcr\\.io/[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+$"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "unraid_container"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/$defs/oci_image"
+          },
+          "compatibility": {
+            "required": [
+              "min_unraid_version"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/$defs/release_asset"
+          },
+          "compatibility": {
+            "required": [
+              "min_ha_version"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rollback": {
+            "properties": {
+              "supported": {
+                "const": true
+              }
+            },
+            "required": [
+              "supported"
+            ]
+          }
+        },
+        "required": [
+          "rollback"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rollback": {
+            "required": [
+              "previous_version"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
