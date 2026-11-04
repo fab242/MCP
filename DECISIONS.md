@@ -33,3 +33,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Keine Geheimnisse im Repo; keine Schreib- oder Deployment-Endpunkte.
 
 **Status:** Code und Offline-Tests als PR-Vorschlag. Positiver Nachweis mit einem wirklich genehmigten signierten Release ist vor produktiver Nutzung verpflichtend.
+
+## 04.11.2026 – Echter Sigstore-Positivtest ohne Signierung (PR #4)
+
+- Verwende ausschließlich ein vorhandenes, öffentlich signiertes GitHub-Actions-Testpaar aus fest gepinntem `sigstore/sigstore-python`-Commit.
+- Prüfe echte Kryptografie sowohl direkt via CLI als auch über den **unveränderten** `SigstoreVerifier`. Eine erfolgreiche Mock-Antwort ist kein kryptografischer Nachweis.
+- Kopiere Original-Dateibytes und notiere Herkunft, Apache-2.0-Quelle, Git-Blob-IDs, erwarteten Paket-Digest und konkrete Signiererclaims.
+- Erlaube die Drittidentität **nur im Testszenario**, nicht in produktiver Repository- oder Client-Allowlist.
+- Trenne kryptografischen Positivtest strikt vom späteren eigenen Release-Manifest-, GitHub-App- und Installations-End-to-End-Test.
+
+**Status:** Umsetzung und Offline-Tests per PR #4 vorgeschlagen; vor Merge weitere gesonderte Freigabe.
