@@ -106,3 +106,113 @@ before any future installation route is developed or enabled. Offline tests
 with a mocked verifier only test metadata orchestration; do not count them
 as positive private cryptographic verification. No bridge is running in
 Home Assistant, Unraid or on a host.
+
+## Security hardening after PR #5 – external Ed25519 authorization gate (PR #6)
+
+**This PR changes only code and tests. No signature, GitHub tag, draft,
+asset upload, settings change or workflow execution is permitted.**
+
+A manual dispatch no longer grants signing capability merely by typing
+`I_AUTHORIZE_PUBLIC_SIGSTORE_LOG`. Two **separate jobs** protect the OIDC
+operation:
+
+1. `authorize` runs with `contents: read`, **without** `id-token: write`.
+   It reads the existing GitHub Release draft and the live lightweight
+   `refs/tags/v0.0.1` commit ref, checks the local non-installable test file,
+   and verifies a canonical Ed25519 external approval with an independent,
+   hard-pinned public-key SHA-256 fingerprint.
+2. `sign-pilot` requires the first job to succeed. It re-fetches the
+   current draft and tag and **re-verifies** the complete approval and payload
+   digest immediately before signing. This also protects against stale job
+   reruns and metadata changes between stages. Only this job has
+   `id-token: write`. It has no GitHub Release write scope.
+
+### Default-deny key activation
+
+`tools/pilot_verify_approval.py` sets
+`TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None`.
+**There is no authorized production approver key yet.** Thus even a valid
+test-key signature is rejected by the actual CLI. This PR does not generate
+or store any approval private key, public key, secret, or production fingerprint.
+
+To enable actual signing later requires a *separate expressly approved
+code PR* pinning the SHA-256 of an independently controlled approver's
+32-byte Ed25519 **public key**, a separate merge, and successful review of
+GitHub ref protection. The signer private key must be generated/stored
+OFF the GitHub runner, repository and ChatGPT/Claude chat. Never accept a
+fingerprint from workflow inputs, GitHub variables or environment variables;
+the dispatch-supplied public key is untrusted until its hash matches the
+hard-coded audited pin.
+
+### Canonical signed approval format
+
+For the future offline approver, UTF-8 JSON must be serialized with
+`json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`.
+The cryptographic signature is Ed25519 over the exact bytes:
+
+```text
+b"MCP-SIGSTORE-PILOT-EXTERNAL-APPROVAL-V1\x00" + canonical_json_bytes
+```
+
+Exact fields (unknown/duplicate fields rejected):
+
+| Field | Required value |
+| --- | --- |
+| `schema_version` | integer `1` |
+| `purpose` | `private-sigstore-pilot-public-log-and-signature-v1` |
+| `repository` | `fab242/MCP` |
+| `workflow` | `.github/workflows/private-sigstore-pilot.yml` |
+| `event` | `workflow_dispatch` |
+| `ref` | `refs/tags/v0.0.1` |
+| `source_commit` | verified lowercase 40-character commit SHA |
+| `draft_release_id` and `asset_id` | exact approved positive numeric GitHub IDs |
+| `artifact_sha256` | GitHub-confirmed `sha256:<64 lowercase hex>` for actual file bytes |
+| `public_log_consent` | literal JSON `true` explicitly authorized |
+| `issued_at`, `expires_at` | Unix seconds; maximum 15-minute lifetime |
+| `nonce` | 32 lowercase hex characters, unique per approval |
+
+The exact canonical payload, 64-byte signature and raw 32-byte public key
+are supplied as **unpadded base64url** dispatch inputs. Their authenticity
+is checked inside both jobs, and fields are compared with live read-only
+GitHub metadata, actual file SHA-256 and the workflow's commit/tag.
+
+The checker never signs, uploads or writes to GitHub. The positive test
+uses ephemeral in-memory Ed25519 test keys with an in-test temporary patch
+of the pin; the productive CLI **always rejects** without the approved pin.
+
+### Residual risks and independent setup permissions
+
+- **Replay:** A signed approval may be replayed during its short validity
+  window; no stateful one-time-use ledger exists. A unique nonce alone is
+  not anti-replay. Separate GitHub workflow run controls, immutable tag,
+  manual oversight and any stronger anti-replay system require future
+  authorization.
+- **Mutable code/tag:** An actor allowed to replace the protected tag or
+  edit the workflow can remove local safeguards. A separate, verified
+  GitHub tag ruleset, workflow protection and limited bypass principals
+  are necessary before any actual signing.
+- **Environment reviewers:** Not configured or verified. Do **not** add
+  `environment:` to the job and assume approval, because GitHub may
+  auto-create an unprotected environment. Check plan availability and
+  independently configure protections before relying on them.
+- **Public disclosure:** Sigstore keyless signing can publicly disclose
+  private repo name, workflow, ref, source SHA and digest. Consent and
+  signing require a separate explicit user authorization.
+- **Other workflows:** This gate controls only the pilot's checked
+  workflow; it cannot prevent an authorized writer from creating an
+  entirely different workflow without repository-level protections.
+- **No installation:** Test `ha_card` is intentionally an inert fixture,
+  not a Home Assistant update. No HA, Unraid or host operations authorized.
+
+### Offline verification and acceptance
+
+Run the existing PR-only workflow's full tests, including
+`tests/test_pilot_approval.py` (real Ed25519 checks with ephemeral
+memory-only keys), and `tests/test_pilot_workflow_guards.py`.
+The tests must show: default deny, actual Ed25519 acceptance only under
+a test-injected pin, signature tampering, wrong key, payload/scope/repo/
+workflow/ref/commit/asset/digest, expired grants, broken/noncanonical
+JSON, tag ref changes and missing public-log consent all rejected.
+All previous real *public* Sigstore tests remain passing; there is
+still **no real private signing integration test** until distinct
+future permissions are granted.

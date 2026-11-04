@@ -39,3 +39,22 @@ Keine Installation aus einem GitHub-Commit oder Merge ableiten.
 3. Obtain explicit approval for the public Sigstore disclosure and the **separate** manual signing run. Never trigger it merely because code merged.
 4. Review privately stored signed Actions artifacts; uploading manifest/bundle to a Release and making a Release public/published each require separate approvals. Positive private Release Contract verification is still outstanding.
 5. GitHub App deployment, HA/Unraid updates, other repositories and live actions remain outside these approvals.
+
+## Nach PR #6 – separate zwingende Schutz- und Pilotfreigaben
+
+1. Code-only PR #6 mit exaktem Acht-Dateien-Diff und PR-CI prüfen;
+   Merge nach `main` nur nach gesonderter ausdrücklicher Freigabe.
+2. **Vor einer Signierung** den tatsächlichen GitHub-Plan, Tag-Rulesets,
+   Workflow-/Branch-Änderungsrechte und vorhandene Bypass-Rollen
+   unabhängig prüfen; Änderungen erfordern eigene GitHub-Adminfreigabe.
+3. Externen Genehmigungs-Schlüssel sicher **außerhalb** von GitHub,
+   ChatGPT/Claude und CI erzeugen und verwahren. Nach gesonderter
+   Freigabe nur dessen Ed25519-**Public-Key-Fingerprint** in einer
+   neuen Codeänderung per PR pinnen; kein Private Key ins Repository.
+4. Schutz- und Key-Pin-Änderungen mit echten Negativ-Tests prüfen,
+   einschließlich Re-Run/Stale-Ref/Expiry, und jeweils separat mergen.
+5. Tag `v0.0.1`, Draft-Release, Testdatei-Upload, öffentliche Sigstore-
+   Offenlegung samt externer signierter Zustimmung und manuelle Signierung
+   erfordern jeweils getrennte ausdrückliche Freigaben.
+6. Signatur- und private Release-Bridge-End-to-End-Prüfung sowie
+   HA-/Unraid-Installationen bleiben eigenständig genehmigungspflichtig.

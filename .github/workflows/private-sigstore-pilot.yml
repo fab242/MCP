@@ -1,20 +1,32 @@
-# Manual-only, explicitly consent-gated signer. NOT invoked by PR, push, release or merge.
-# No GitHub write permissions. This workflow must NOT be run without separate approval.
-name: Private Sigstore pilot – MANUAL, public-log consent required
+# ONLY manual dispatch. No signature on PRs, push, merge, tag creation or Release.
+# Gate 1 runs WITHOUT OIDC; Gate 2 re-verifies an externally signed approval.
+name: Private Sigstore pilot – manual + external Ed25519 approval required
 
 on:
   workflow_dispatch:
     inputs:
       draft_release_id:
-        description: "Existing authorized GitHub draft Release ID (no creation)"
+        description: "Existing separately authorized GitHub draft Release ID"
         required: true
         type: string
       asset_id:
-        description: "Existing uploaded pilot-card.js asset ID"
+        description: "Existing separately authorized pilot-card.js asset ID"
         required: true
         type: string
       public_log_ack:
-        description: "Type I_AUTHORIZE_PUBLIC_SIGSTORE_LOG after separate express approval"
+        description: "Type I_AUTHORIZE_PUBLIC_SIGSTORE_LOG only after separate consent"
+        required: true
+        type: string
+      approval_payload_b64:
+        description: "Externally signed canonical approval JSON (base64url), no secrets"
+        required: true
+        type: string
+      approval_signature_b64:
+        description: "Offline Ed25519 signature over domain-separated approval"
+        required: true
+        type: string
+      approval_public_key_b64:
+        description: "Public Ed25519 key; SHA-256 MUST match independent pinned fingerprint"
         required: true
         type: string
 
@@ -25,8 +37,82 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sign-pilot:
+  authorize:
+    # This job has NO id-token permission and cannot produce a Sigstore signature.
     if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref_type == 'tag' &&
+      github.ref == 'refs/tags/v0.0.1' &&
+      inputs.public_log_ack == 'I_AUTHORIZE_PUBLIC_SIGSTORE_LOG'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout without saved credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check exact tag and numeric identifiers
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/tags/v0.0.1" ]] || exit 1
+          [[ "$PILOT_DRAFT_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          [[ "$PILOT_ASSET_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          [[ "$(git rev-parse --verify 'HEAD^{commit}')" == "$GITHUB_SHA" ]] || exit 1
+      - name: Read current GitHub draft and lightweight tag (no redirects or writes)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output draft-release.json \
+            "https://api.github.com/repos/fab242/MCP/releases/$PILOT_DRAFT_ID"
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output tag-ref.json \
+            "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"
+      - name: Install pinned test/runtime dependencies
+        shell: bash
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-bridge.lock
+      - name: Verify independent external signing approval (NO OIDC in this job)
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+          PILOT_APPROVAL_PAYLOAD_B64: ${{ inputs.approval_payload_b64 }}
+          PILOT_APPROVAL_SIGNATURE_B64: ${{ inputs.approval_signature_b64 }}
+          PILOT_APPROVAL_PUBLIC_KEY_B64: ${{ inputs.approval_public_key_b64 }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_verify_approval \
+            --release-json draft-release.json \
+            --tag-ref-json tag-ref.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 --commit "$GITHUB_SHA"
+
+  sign-pilot:
+    # Reruns and races also fail closed: repeat EVERY approval check in this
+    # OIDC-capable job immediately before signing, not just in authorize.
+    needs: authorize
+    if: >-
+      needs.authorize.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'fab242/MCP' &&
       github.ref_type == 'tag' &&
@@ -42,7 +128,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Validate immutable tag ref and ID inputs
+      - name: Revalidate signing ref and IDs
         shell: bash
         env:
           PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
@@ -52,8 +138,8 @@ jobs:
           [[ "$GITHUB_REF" == "refs/tags/v0.0.1" ]] || exit 1
           [[ "$PILOT_DRAFT_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
           [[ "$PILOT_ASSET_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-          [[ "$(git rev-parse --verify HEAD^{commit})" == "$GITHUB_SHA" ]] || exit 1
-      - name: Fetch existing draft metadata, read-only
+          [[ "$(git rev-parse --verify 'HEAD^{commit}')" == "$GITHUB_SHA" ]] || exit 1
+      - name: Re-fetch draft and live tag pointer without redirects
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,12 +152,35 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28" \
             --output draft-release.json \
             "https://api.github.com/repos/fab242/MCP/releases/$PILOT_DRAFT_ID"
-      - name: Prepare isolated Python tools
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output tag-ref.json \
+            "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"
+      - name: Install pinned runtime dependencies
         shell: bash
         run: |
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements-bridge.lock
-      - name: Validate uploaded asset and create manifest (no release write)
+      - name: Mandatory SECOND approval and digest check before Sigstore OIDC signing
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+          PILOT_APPROVAL_PAYLOAD_B64: ${{ inputs.approval_payload_b64 }}
+          PILOT_APPROVAL_SIGNATURE_B64: ${{ inputs.approval_signature_b64 }}
+          PILOT_APPROVAL_PUBLIC_KEY_B64: ${{ inputs.approval_public_key_b64 }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_verify_approval \
+            --release-json draft-release.json \
+            --tag-ref-json tag-ref.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 --commit "$GITHUB_SHA"
+      - name: Validate uploaded asset and create canonical manifest (no GitHub write)
         shell: bash
         env:
           PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
@@ -110,7 +219,7 @@ jobs:
             --asset-id "$PILOT_ASSET_ID" \
             --tag v0.0.1 \
             --commit "$GITHUB_SHA"
-      - name: Store test-only signed outputs in private Actions artifacts
+      - name: Store reviewed outputs in private one-day Actions artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: private-sigstore-pilot-review
