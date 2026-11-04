@@ -37,3 +37,9 @@ GitHub-Release-Signaturen werden an den exakt erlaubten Workflow, `refs/tags/v<v
 Für `unraid_container` wird ausschließlich OCI-Image-/Digest-Metadaten geliefert. Der spätere authentifizierte GHCR-Pull und die Signaturprüfung des OCI-Images sind nicht Bestandteil des Bridge-Prototyps.
 
 Der Code alleine richtet weder GitHub-App-Credentials noch einen Service ein; ohne geschützte Konfiguration startet die Bridge nicht.
+
+## Gated private signer pilot after PR #4
+
+PR #5 introduces an offline draft-to-manifest builder and an independent signed-manifest checker, backed by a **manual-only** GitHub Actions OIDC signer. Signing uses `id-token: write` but no GitHub release write permissions. The draft must already exist with a verified uploaded test asset; the server-provided asset ID, size and digest are checked against local test bytes before the contract-v1 manifest is built. Signing identity is pinned to the tag-specific path `fab242/MCP/.github/workflows/private-sigstore-pilot.yml@refs/tags/v0.0.1` and event `workflow_dispatch`.
+
+The signer itself does not create or upload GitHub release data, start any container or install software. Its positive private identity and later bridge API path are independent, still untested milestones.

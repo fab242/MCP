@@ -68,8 +68,8 @@ def load_settings(path: str | Path, environ=None) -> Settings:
             raise ConfigurationError("Invalid project policy")
         if not REPO.fullmatch(val["repository"]) or not WORKFLOW.fullmatch(val["workflow"]):
             raise ConfigurationError("Invalid repository or signing workflow")
-        if val["event"] not in ("push", "release"):
-            raise ConfigurationError("Only tag-triggered push/release signers are supported")
+        if val["event"] not in ("push", "release", "workflow_dispatch"):
+            raise ConfigurationError("Only explicitly configured GitHub signer events are supported")
         limit = val["max_asset_bytes"]
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 64 * 1024 * 1024:
             raise ConfigurationError("Asset must be limited to <=64 MiB")

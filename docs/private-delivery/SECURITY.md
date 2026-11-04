@@ -38,3 +38,12 @@ Der Offline-Validator liest nur lokale JSON-Dateien. Kein Netz, keine Installati
 Ein reales, bereits existierendes Sigstore-Bundle aus dem öffentlichen sigstore-python-Testkorpus wird unverändert importiert. Der signierte Herausgeber ist trailofbits/rfc8785.py, **nicht** ein privates fab242-Repository. Tests verwenden nur für die Dauer der jeweiligen Verifikation diese Testidentität. Produktive Allowlist und Bridge-Einstellungen bleiben unangetastet.
 
 Ein positiver `sigstore verify github --offline`-Lauf bestätigt kryptografische Gültigkeit, signierte Datei und Zertifikats-/Workflow-Claims. Das ist weder ein autorisierter privater Release noch ein Deploymentnachweis. Negativfälle müssen falsch referenzierte Daten, Repository, Workflow, Tag, Commit, Event und Bundle abweisen. Fehlt eine gültige Trust Root, ist das Testresultat fehlgeschlagen; **keine** Vertrauensgrenzen lockern. Die spätere private Signier-Pipeline benötigt separate Genehmigungen.
+
+## Phase 3 – gated manual pilot / public disclosure gate
+
+- The signing workflow is never triggered by push, PR, tag creation or release publication. It is manually dispatchable only and additionally requires the fixed tag `v0.0.1`, fixed project repository and exact public-log acknowledgement input.
+- It grants only `contents: read` and `id-token: write`; no release write scope, deployment secrets, GitHub App key or target-system token.
+- A prior separate express signing approval must include acknowledgement that the **private repo identity and signing metadata can be visible in the public Sigstore transparency log**. Workflow confirmation text is defense in depth, not permission by itself.
+- The draft reader rejects published releases, modified tags, mismatched commit/asset ID/size/GitHub digest, duplicate or additional assets, and unknown targets before any OIDC signing.
+- The synthetic `MCP` test asset uses `ha_card` only because schema-v1 lacks a test-only target; it is not an installable HA resource. No productive signer trust is inferred from tests.
+- Offline unit tests with mocked cryptography test only argument wiring; the genuine public positive signature test remains separate. A private positive crypto test requires a separate approved signing action.

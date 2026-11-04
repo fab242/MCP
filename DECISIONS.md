@@ -43,3 +43,14 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Trenne kryptografischen Positivtest strikt vom späteren eigenen Release-Manifest-, GitHub-App- und Installations-End-to-End-Test.
 
 **Status:** Umsetzung und Offline-Tests per PR #4 vorgeschlagen; vor Merge weitere gesonderte Freigabe.
+
+## 04.11.2026 – Private Sigstore pilot staging (PR #5 proposal)
+
+- Keep the experimental signer entirely within fab242/MCP; no other repositories change.
+- Only `workflow_dispatch` may invoke signing; the job additionally requires the exact reviewed tag, repository and explicit `I_AUTHORIZE_PUBLIC_SIGSTORE_LOG` text, even after separate user approval.
+- GitHub job has `contents: read` and `id-token: write`, but **no GitHub write permission**; it may only read an existing approved draft. The signed outputs are retained as a private, short-lived Actions artifact, not attached to a release.
+- Release Contract v1 requires the GitHub uploaded asset ID. Thus an approved draft and uploaded test asset must exist **before** signing; the generator checks GitHub's server SHA-256, size, exact asset ID and ref/commit before writing bytes.
+- The pilot fixture is not installable and must not become an approved Home Assistant update. No production signer allowlist expansion is implied by the prototype.
+- Private repository/workflow identities may enter Sigstore's **public** transparency log. Separate express disclosure and signing authorization is mandatory.
+
+**Decision status:** Code proposal only. No independent signing, tag, publication or deployment approval.

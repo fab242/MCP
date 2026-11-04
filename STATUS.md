@@ -31,3 +31,10 @@ Keine produktiven Änderungen, Installationen oder Geheimnisse als Bestandteil d
 - Die vorherigen Abschnitte dokumentieren historische Plan-/PR-Stände. Tatsächlich sind PR #2 (Release Contract v1) und PR #3 (Read-only Bridge v1) auf `main` gemergt und ihre damaligen PR-CI-Läufe erfolgreich.
 - PR #4 ergänzt nur den **echten kryptografischen Positiv-/Negativtest** mit öffentlich signiertem Testartefakt. Das erfolgreiche reale Testergebnis muss erst in diesem PR verifiziert werden; es wird nicht vorausgesetzt.
 - Kein installierter Bridge-Dienst, keine aktive GitHub App, kein eigener privater Release-Signer und keine installierten HA-/Unraid-Updatekanäle aus diesem Code nachgewiesen.
+
+## Current verified code state – private Sigstore pilot proposal (04.11.2026)
+
+- PR #2 (release contract), PR #3 (read-only bridge) and PR #4 (real public Sigstore positive/negative verification) are merged into main; the PR #4 CI run passed 70 tests.
+- This PR #5 proposes *code only*: manually dispatched signer (no automatic trigger), offline draft manifest builder/verifier and synthetic fixture with guard tests.
+- No sign run, public Rekor/Fulcio log event, tag, GitHub Release, private GitHub App/secret, installed Bridge, HA or Unraid update is authorized or known to have occurred from this PR.
+- Actual private-identity signing, its public log side-effects and complete private Release Bridge E2E verification **remain outstanding**.
