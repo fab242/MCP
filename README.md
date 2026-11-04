@@ -17,3 +17,11 @@ Die zentrale Zuordnung und die einheitliche Projekt-Startanweisung werden in `fa
 Vor Code- oder Konfigurationsänderungen realen Stand und Schnittstellen lesen. Nur auf einem eigenen Branch mit PR arbeiten; Merge separat freigeben. Home Assistant, Unraid und andere produktive Dienste nie allein aufgrund von GitHub-Dateien ändern. Werkzeuge zur Installation, zum Update oder zur Verwaltung nur mit erforderlicher separater Live-Freigabe verwenden.
 
 **Keine Zugangsdaten, Schlüssel, Tokens, vollständigen Logs mit sensiblen Informationen oder private Netzwerkdetails einchecken.** GitHub ist keine Installations- oder automatische Synchronisierungsplattform.
+
+## Privater Release-Vertrag v1 (nur Offline-Prüfung)
+
+Ein erster, nicht deployender Vertragsentwurf für versionierte private Pakete ist in [Architektur](docs/private-delivery/ARCHITECTURE.md), [Installationskanälen](docs/private-delivery/INSTALL_CHANNELS.md), [Sicherheitsgrenzen](docs/private-delivery/SECURITY.md) und [Testmatrix](docs/private-delivery/TEST_MATRIX.md) beschrieben.
+
+Das [JSON-Schema](schemas/release-manifest-v1.schema.json), die [Beispielmanifeste](tests/fixtures/valid/) und der [Offline-Validator](tools/validate_release_manifest.py) testen ausschließlich Metadaten. Sie authentifizieren sich nicht bei GitHub und verifizieren keine digitalen Signaturen. **Ein gültiges Schema ist keine Installationsfreigabe.**
+
+Tests: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v

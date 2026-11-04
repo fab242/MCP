@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "project_id": "spotify-flex-flow-card",
+  "source_repository": "fab242/spotify-flex-flow-card",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "version": "1.2.3",
+  "target": "unknown",
+  "artifact": {
+    "type": "release_asset",
+    "asset_id": 12345,
+    "filename": "spotify-flex-flow-card.js",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "signature": {
+    "type": "sigstore_bundle",
+    "artifact": "spotify-flex-flow-card.sigstore.json"
+  },
+  "compatibility": {
+    "min_ha_version": "2026.10.0"
+  },
+  "activation": {
+    "restart_required": false,
+    "reload_required": true
+  },
+  "rollback": {
+    "supported": true,
+    "requires_backup": false,
+    "previous_version": "1.2.2"
+  }
+}

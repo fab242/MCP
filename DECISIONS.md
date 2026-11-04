@@ -14,3 +14,12 @@
 - Umgang mit produktiven Aktionen und Wiederherstellung.
 
 Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten.
+
+## 04.11.2026 – Private Release Contract v1 (PR-Vorschlag)
+
+- Versionierter Metadatenvertrag mit schema_version 1 und festen Zieltypen.
+- HA-Pakete als authentifizierte Release-Assets; Unraid-Container als private OCI-Images mit Digest-Pinning.
+- Der Validator bestätigt nur formale Schema-Gültigkeit, nicht kryptografische Authentizität, Produktkompatibilität oder Installationsfreigabe.
+- Keine automatischen Releases, Deployments oder produktive Zugriffe durch CI.
+
+**Status:** Vorgeschlagen und gesondert zur PR-Prüfung; weitere technische Entscheidungen und jeder Merge bleiben offen.

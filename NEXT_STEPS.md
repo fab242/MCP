@@ -7,3 +7,13 @@
 5. **Implementierung nur bei gesondertem Auftrag:** Code, Deployment und HA-/Unraid-Live-Änderungen jeweils mit eigenem genehmigten Umfang und erforderlichen Freigaben.
 
 Keine automatische Hintergrundinstallation oder Git-basierte Aktualisierung behaupten.
+
+## Umsetzungspfade nach Prüfung von PR 1
+
+1. Private Release Contract v1 im PR einschließlich aller Offline-Tests prüfen; Merge eigenständig freigeben.
+2. Unraid-Version, tatsächlich installierte Container, Registry- und Update-Verhalten lesend prüfen.
+3. Nur nach neuer ausdrücklicher Freigabe eine authentifizierte Release Bridge und echte Signaturprüfung in einem weiteren PR entwickeln.
+4. HA-App- und Unraid-GHCR-Piloten mit jeweils gesonderter Live-Freigabe und Backup durchführen.
+5. Erst nach Piloterfolg HA-Integrations-/Karten-Updater und Migration bestehender HACS-/Marketplace-Verwaltung gesondert planen.
+
+Keine Installation aus einem GitHub-Commit oder Merge ableiten.
