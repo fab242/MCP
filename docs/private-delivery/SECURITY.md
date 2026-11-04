@@ -47,3 +47,28 @@ Ein positiver `sigstore verify github --offline`-Lauf bestätigt kryptografische
 - The draft reader rejects published releases, modified tags, mismatched commit/asset ID/size/GitHub digest, duplicate or additional assets, and unknown targets before any OIDC signing.
 - The synthetic `MCP` test asset uses `ha_card` only because schema-v1 lacks a test-only target; it is not an installable HA resource. No productive signer trust is inferred from tests.
 - Offline unit tests with mocked cryptography test only argument wiring; the genuine public positive signature test remains separate. A private positive crypto test requires a separate approved signing action.
+
+## Phase 4 – external approval before OIDC signing (code-only PR #6)
+
+- Trust is rooted in a pre-audited **pinned hash of an independent external
+  Ed25519 approver public key**, not in user-provided GitHub workflow inputs.
+  **No key hash is yet pinned**: the real checker fails closed on all inputs.
+- Approval payload and signature are domain-separated, canonical, signed
+  externally, short-lived (maximum 15 minutes) and contain explicit public
+  log consent, repository/workflow/ref/commit, draft/asset IDs, actual digest
+  and a nonce. The nonce alone does NOT prevent replay.
+- A first GitHub Actions `authorize` job gets `contents: read` only and
+  performs the complete real Ed25519 proof/draft/live tag/digest check.
+  Only a successful `needs: authorize` permits the `sign-pilot` job;
+  the latter repeats the check immediately before Sigstore signing.
+- Only the signing job has `id-token: write`; neither has `contents: write`
+  or deploy permissions. Any changed/expired/tag-mismatching metadata aborts.
+- The live tag must resolve directly to a commit (lightweight tag);
+  signed approval binds to that SHA. The underlying Git tag and workflow
+  remain bypassable by principals allowed to rewrite refs/code; robust
+  GitHub rulesets, workflow change review and a separately approved
+  authorized approver key remain **mandatory before any live signing**.
+- A job success in PR CI does NOT demonstrate independent GitHub admin
+  enforcement, one-time approval consumption or production signing.
+- Sigstore public transparency logging is a separate, potentially
+  irreversible disclosure; no approval/consent or live signing is implied.

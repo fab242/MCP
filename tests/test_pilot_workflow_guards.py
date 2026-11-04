@@ -44,7 +44,7 @@ class PilotWorkflowGuards(unittest.TestCase):
 
     def test_actions_are_pinned(self):
         uses=re.findall(r"(?m)^\s+uses:\s+([^ ]+)",self.text)
-        self.assertEqual(2,len(uses))
+        self.assertEqual(3,len(uses))
         for action in uses:
             self.assertRegex(action,r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+@[0-9a-f]{40}$")
 
@@ -86,3 +86,56 @@ class PilotWorkflowGuards(unittest.TestCase):
         for forbidden in ("docker push","docker pull","gh release","kubectl",
                           "ssh ","sudo ","scp ","rsync "):
             self.assertNotIn(forbidden,self.text)
+
+
+    def test_sign_job_requires_independent_successful_authorization(self):
+        self.assertIn("  authorize:", self.text)
+        self.assertIn("  sign-pilot:", self.text)
+        authorization, signer = self.text.split("  sign-pilot:", 1)
+        self.assertNotIn("id-token: write", authorization)
+        self.assertIn("needs: authorize", signer)
+        self.assertIn("needs.authorize.result == 'success'", signer)
+        self.assertIn("id-token: write", signer)
+        self.assertNotIn("python -m sigstore sign", authorization)
+
+    def test_crypto_gate_rechecked_immediately_before_signing(self):
+        authorization, signer = self.text.split("  sign-pilot:", 1)
+        self.assertIn("tools.pilot_verify_approval", authorization)
+        self.assertIn("tools.pilot_verify_approval", signer)
+        self.assertEqual(2, self.text.count("tools.pilot_verify_approval"))
+        self.assertLess(signer.index("Mandatory SECOND approval"),
+                        signer.index("Sign original manifest bytes"))
+        self.assertLess(signer.index("tools.pilot_verify_approval"),
+                        signer.index("python -m sigstore sign"))
+        self.assertLess(signer.index("Re-fetch draft"),
+                        signer.index("Mandatory SECOND approval"))
+
+    def test_signed_proof_inputs_are_mandatory_and_never_trusted_as_keys(self):
+        for field in ("approval_payload_b64", "approval_signature_b64",
+                      "approval_public_key_b64"):
+            self.assertIn(field + ":", self.text)
+        for env in ("PILOT_APPROVAL_PAYLOAD_B64", "PILOT_APPROVAL_SIGNATURE_B64",
+                    "PILOT_APPROVAL_PUBLIC_KEY_B64"):
+            self.assertEqual(2, self.text.count(env + ":"))
+        self.assertIn("public_log_ack", self.text)
+
+    def test_live_tag_is_read_twice_and_never_modified(self):
+        self.assertEqual(2, self.text.count(
+            "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"))
+        self.assertEqual(2, self.text.count("--tag-ref-json tag-ref.json"))
+        self.assertNotIn("git push", self.text)
+        self.assertNotIn("git tag -", self.text)
+
+    def test_default_denied_trust_pin_cannot_be_dispatch_override(self):
+        from tools import pilot_verify_approval
+        import inspect
+        script = inspect.getsource(pilot_verify_approval)
+        self.assertIn("TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None", script)
+        self.assertNotIn("os.environ.get(\"TRUSTED_APPROVER", script)
+        self.assertNotIn("argparse.ArgumentParser(description=\"Allow arbitrary trusted", script)
+
+    def test_no_approval_dispatched_in_pull_request_ci(self):
+        check = (ROOT/".github/workflows/release-contract-check.yml").read_text()
+        self.assertIn("on:\n  pull_request:", check)
+        self.assertNotIn("workflow_dispatch", check)
+        self.assertNotIn("sigstore sign", check)

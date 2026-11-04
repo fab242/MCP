@@ -54,3 +54,26 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Private repository/workflow identities may enter Sigstore's **public** transparency log. Separate express disclosure and signing authorization is mandatory.
 
 **Decision status:** Code proposal only. No independent signing, tag, publication or deployment approval.
+
+## 04.11.2026 – PR #6: standardmäßig gesperrte externe Signierfreigabe
+
+- Vor einem eigenen Sigstore-Signierlauf muss eine von einer **anderen
+  externen Schlüsselidentität** signierte Ed25519-Freigabe geprüft werden.
+  Das Signer-Schlüsselpaar wird **nicht** im Repository oder im GitHub
+  Runner erstellt oder gespeichert.
+- Der vertrauenswürdige öffentliche Ed25519-Schlüsselfingerprint ist im
+  Code **noch nicht gesetzt**. Eine spätere Aktivierung benötigt einen
+  gesonderten überprüften PR und eigenen Merge. GitHub-Workflow-Eingaben
+  können den Vertrauensanker nicht setzen.
+- Trennung von `authorize` (read-only ohne OIDC) und `sign-pilot`
+  (OIDC nur nach erfolgreicher Freigabe), mit erneuter vollständiger
+  Freigabeprüfung unmittelbar vor der Signatur.
+- Genehmigung bindet Repository, Workflow, Tag, Commit, Release-/Asset-ID,
+  SHA-256-Digest, ausformulierte öffentliche Logzustimmung und
+  maximal 15 Minuten Gültigkeitsdauer.
+- Einmalige Nutzung eines Freigabenachweises wird mangels externem
+  Zustand **noch nicht technisch erzwungen**. GitHub-Tag-/Workflow-Regeln
+  und Beschränkung von Bypass-Rechten sind deshalb separat einzurichten
+  und zu prüfen.
+- Ein Code-Merge aktiviert weder einen Genehmigungsschlüssel noch eine
+  GitHub-Environment-Sperre; alle produktiven Freigabegrenzen bleiben.
