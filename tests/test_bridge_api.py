@@ -29,6 +29,7 @@ class TestAPI(unittest.TestCase):
         handler.path=path
         handler.request_version="HTTP/1.1"
         handler.command="GET"
+        handler.requestline="GET "+path+" HTTP/1.1"
         handler.wfile=io.BytesIO()
         handler._headers_buffer=[]
         handler.headers={"Authorization":"Bearer "+token} if token else {}
