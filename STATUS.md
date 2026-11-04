@@ -19,3 +19,9 @@ Keine produktiven Änderungen, Installationen oder Geheimnisse als Bestandteil d
 - Schema, Beispielmanifeste und lokaler Validator werden in einem separaten PR geprüft; erst nach eigenständiger Merge-Freigabe Teil von main.
 - Produktive Release Bridge, HA-Updater, GHCR-Registry-Anmeldung und Unraid-Updateprüfung werden nicht eingerichtet.
 - Die lokalen Offline-Tests sind nicht mit einem produktiven End-to-End-Test gleichzusetzen. Den CI-Status des PR separat prüfen.
+
+## Nachweis 04.11.2026 – Phase 1 gemergt; Phase 2 als PR-Vorschlag
+
+- PR #2 ist bereits in main enthalten. Release Contract v1 und GitHub-PR-CI liegen vor; ihre bisherigen Tests liefen erfolgreich.
+- Der Phase-2-Code wird **nur** auf einem neuen Branch zur PR-Prüfung vorgeschlagen; weder GitHub-App-Zugang noch Bridge-Service ist eingerichtet.
+- Tests der Bridge dürfen ausschließlich offline mit Testdaten laufen. Eine echte positive Sigstore-Integration mit einer autorisierten GitHub-Release-Signatur sowie HA-/Unraid-Live-Tests stehen aus und sind **nicht** als bestanden gemeldet.

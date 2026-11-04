@@ -17,9 +17,9 @@ jobs:
           persist-credentials: false
       - name: Create isolated Python environment
         run: python3 -m venv .venv
-      - name: Install pinned test dependency
-        run: .venv/bin/python -m pip install -r requirements-dev.txt
+      - name: Install pinned bridge and test dependencies
+        run: .venv/bin/python -m pip install -r requirements-bridge.lock
       - name: Offline unit tests
         run: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Compile validator and tests
-        run: .venv/bin/python -m compileall -q tools tests
+        run: .venv/bin/python -m compileall -q bridge tools tests

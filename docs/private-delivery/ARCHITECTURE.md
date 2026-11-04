@@ -27,3 +27,13 @@
 ## Repository-Grenzen
 
 MCP enthält nur den gemeinsamen Vertrag und Offline-Tests. Release-Workflows in anderen Fach-Repositories, GitHub-App-Einrichtung und Live-Konfigurationen benötigen jeweils eigene ausdrückliche Freigaben.
+
+## Private Release Bridge v1 – konkretisierter Read-only-Prototyp
+
+Die Implementierung unter `bridge/` trennt Einstellungen, GitHub-App-Autorisierung, Release-Abfrage, den bestehenden Manifest-Vertrag, Sigstore-Verifikation, atomaren Content-Cache und localhost-HTTP-API. Die API hat weder Installations- noch Schreib-Endpunkte.
+
+GitHub-Release-Signaturen werden an den exakt erlaubten Workflow, `refs/tags/v<version>`, Trigger, Repository und SHA gebunden. Der tatsächlich vom Tag dereferenzierte Commit muss mit dem signierten Manifest übereinstimmen. Nur stabile, veröffentlichte, signierte GitHub-Releases sind im Katalog sichtbar.
+
+Für `unraid_container` wird ausschließlich OCI-Image-/Digest-Metadaten geliefert. Der spätere authentifizierte GHCR-Pull und die Signaturprüfung des OCI-Images sind nicht Bestandteil des Bridge-Prototyps.
+
+Der Code alleine richtet weder GitHub-App-Credentials noch einen Service ein; ohne geschützte Konfiguration startet die Bridge nicht.

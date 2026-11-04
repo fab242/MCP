@@ -17,3 +17,10 @@ Keine automatische Hintergrundinstallation oder Git-basierte Aktualisierung beha
 5. Erst nach Piloterfolg HA-Integrations-/Karten-Updater und Migration bestehender HACS-/Marketplace-Verwaltung gesondert planen.
 
 Keine Installation aus einem GitHub-Commit oder Merge ableiten.
+
+## Nächste erforderliche Schritte nach Phase-2-PR
+
+1. Bridge-PR einschließlich Security Review und der tatsächlichen Offline-CI prüfen; Merge eigenständig freigeben.
+2. Für einen *echten positiven* Sigstore-Test erst einen dafür gesondert autorisierten Release-Signer/Workflow bereitstellen; ohne den Nachweis keine produktive Auslieferung.
+3. GitHub App, Schlüsselspeicher, Client-ACLs, Trust-Root-Aktualisierung und Host-Betrieb nur nach eigenen Freigaben einrichten.
+4. Danach je getrennt genehmigtem HA-/Unraid-Pilot die native Update-Erkennung und Rollback verifizieren.

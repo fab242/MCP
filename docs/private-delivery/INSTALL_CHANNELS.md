@@ -14,3 +14,7 @@
 - Ein privater Unraid-Image-Pull beweist noch **nicht**, dass Unraids GUI ein Update erkennt.
 - Für dieselben Dateien darf es nicht gleichzeitig zwei Update-Verantwortliche geben.
 - Kein Installations- oder Update-Button wird durch diesen Dokumentations-PR geschaffen.
+
+## Phase 2 – Bridge-API und Installer bleiben getrennt
+
+Die Bridge kann nach ausdrücklich gesonderter Einrichtung verifizierte HA-Release-Assets und signierte OCI-Referenzen bereitstellen. Sie aktiviert keine Ressourcen, ändert keine lokale App-Quelle und startet keine Docker-Container. Der genaue Installationsschritt bleibt Aufgabe des jeweiligen künftigen HA- beziehungsweise Unraid-Kanals und benötigt eine eigene produktive Genehmigung.

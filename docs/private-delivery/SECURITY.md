@@ -22,3 +22,13 @@ Ein formal gültiges Manifest ist nicht automatisch authentisch oder installierb
 ## Explizite PR-1-Grenze
 
 Der Offline-Validator liest nur lokale JSON-Dateien. Kein Netz, keine Installation, keine Secrets, keine Signaturverifikation, kein Supervisor-, Unraid- oder GitHub-Aufruf. Seine Erfolgsmeldung lautet bewusst schema-valid und nicht vertrauenswürdig.
+
+## Phase 2 – implementierte Schutzgrenzen und Restprüfungen
+
+- Die GitHub App fordert ausschließlich Contents:read pro erlaubtem Repository an; Auth-Header werden nur an api.github.com gesendet und vor jedem erlaubten Redirect zu festgelegten GitHub-CDN-Hosts entfernt.
+- HTTPS-Redirects werden nicht blind verfolgt; Downloadgröße und Metadatenmenge sind begrenzt, Cache schreibt atomar und verifiziert SHA-256.
+- Client-Tokens werden außerhalb des Repos als SHA-256-Digests in mode-0600-Dateien hinterlegt; projektbezogene Prüfung erfolgt über konstante Zeit-Digestvergleiche.
+- Sigstore wird via `python -m sigstore verify github --offline` auf originale Manifestbytes angewendet. Trust-Root-Validität und tatsächlicher privater Release-Signer sind vor jedem Produktivbetrieb erneut nachzuweisen.
+- Auslieferung beim fehlenden, fehlerhaften oder fremdsignierten Bundle ist verboten. Signaturreferenz allein reicht ausdrücklich nicht.
+- CI enthält einen negativen Test mit einem echten Sigstore-Bundle, das **nicht** dieses Manifest signiert hat. Dieser Test beweist korrekte Ablehnung; ein erfolgreicher kryptografischer Nachweis mit einer genehmigten positiven GitHub-Signatur steht aus.
+- Keine automatischen Paket-Updates, kein Netzwerk-Deployment, keine GHCR-Credentials und kein administrativer HA-/Unraid-Zugang.

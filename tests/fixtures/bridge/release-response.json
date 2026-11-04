@@ -1,0 +1,22 @@
+{
+  "tag_name": "v1.2.3",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+    {
+      "name": "release-manifest.json",
+      "id": 21,
+      "state": "uploaded"
+    },
+    {
+      "name": "fake-payload.bin",
+      "id": 22,
+      "state": "uploaded"
+    },
+    {
+      "name": "verified-manifest.sigstore.json",
+      "id": 23,
+      "state": "uploaded"
+    }
+  ]
+}
