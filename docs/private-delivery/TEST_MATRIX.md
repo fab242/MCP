@@ -45,3 +45,11 @@
 - Keine eigene Signierung, kein Release/Tag, keine GitHub-App-Einrichtung und keine produktiven Eingriffe.
 
 **Abnahme:** GitHub Actions muss den echten positiven Test tatsächlich mit Exit-Code 0 abschließen. Das externe Testartefakt ist kein privates Release-Manifest; dessen vollständige End-to-End-Abnahme bleibt getrennt.
+
+## PR #5 – manual private signing pilot (code-only tests)
+
+- New offline tests verify v1 manifest generation from an approved synthetic draft, exact uploaded numeric asset ID/size/digest, Git tag and source commit.
+- Fail closed for published draft, prerelease flag, duplicate JSON keys, missing GitHub server digest, wrong asset name/state, unexpected assets, truncated IDs or changed package bytes.
+- Workflow static tests enforce only `workflow_dispatch`, fixed tag/repository, explicit public-transparency-log input and read-only GitHub permissions plus OIDC; no release-write, automatic signing or host deployment.
+- The former 70 real/public-positive and regression tests must remain successful.
+- Positive cryptographic verification of the **private fab242/MCP signer** remains a later live test requiring independent sign/asset/release approvals. Do not call mock-based tests a successful private cryptographic signature.

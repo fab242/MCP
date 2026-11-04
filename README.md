@@ -37,3 +37,7 @@ Entwicklungstests: `python3 -m venv .venv && .venv/bin/python -m pip install -r 
 ## Realer Sigstore-Positivtest – PR #4
 
 Der [echte Signaturtest](docs/private-delivery/SIGSTORE_POSITIVE_TEST.md) überprüft den vorhandenen Bridge-Verifizierer mit einem unveränderten, extern signierten GitHub-Actions-Testartefakt. Er ist ein **rein kryptografischer Offline-Test**: Er verleiht der fremden Signiereridentität keine Freigabe für private MCP-Releases und veröffentlicht oder installiert nichts. Herkunft: [Test-Provenance](tests/fixtures/sigstore-positive/PROVENANCE.md).
+
+## Code-only private Sigstore signing pilot (PR #5)
+
+The [manually gated signing pilot](docs/private-delivery/PRIVATE_SIGSTORE_PILOT.md) supplies an offline Release Contract v1 draft-manifest generator, real signature verification command and guard tests. It **does not sign, create tags, upload to or publish GitHub Releases**, and it is not an HA/Unraid installer. A separate authorization is mandatory before any actual GitHub Actions OIDC signing event or public Sigstore transparency log entry.

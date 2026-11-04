@@ -44,3 +44,7 @@ All three paths are illustrative. The application refuses to start without them 
 Die Prüfungsanleitung und unveränderte Testherkunft stehen in [SIGSTORE_POSITIVE_TEST.md](SIGSTORE_POSITIVE_TEST.md) beziehungsweise [PROVENANCE.md](../../tests/fixtures/sigstore-positive/PROVENANCE.md). Der veröffentlichte Sigstore-Testdatensatz enthält ein öffentliches Wheel-Artefakt mit GitHub-Actions-Bundle. Für den Test dürfen weder ein eigenes GitHub-Release erzeugt noch private GitHub-App-Schlüssel eingesetzt werden.
 
 Das positive Testresultat gilt ausschließlich für die richtige öffentliche Signiereridentität. Es ersetzt weder den eigenen Release Contract v1 noch die noch ausstehende private Verifikationskette, Host-/HA-/Unraid-Bereitstellung oder Trust-Root-Pflege.
+
+## Manual private signer pilot – no authorized execution
+
+Follow [PRIVATE_SIGSTORE_PILOT.md](PRIVATE_SIGSTORE_PILOT.md). The code-only workflow requires an **already approved** tag and draft Release, the uploaded asset ID and GitHub-reported SHA-256, followed by a **separate** signing and public-disclosure authorization. It cannot publish a Release because its GitHub token has only read access. Before later release use, verify immutable tag protections, review actual manual run and short-lived signed Actions artifacts; never treat the pilot's JS fixture as a Home Assistant resource.

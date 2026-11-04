@@ -31,3 +31,11 @@ Keine Installation aus einem GitHub-Commit oder Merge ableiten.
 2. Erst nach grüner CI den PR gesondert auf Mergefähigkeit prüfen; Merge erfordert eine eigene ausdrückliche Freigabe.
 3. Nach erfolgreichem Positivtest den späteren **eigenen privaten** Signier-/Release-Piloten separat lesend planen. Eigene Signatur, Tags, Releases, andere Repositories und Hosts bleiben unabhängig genehmigungspflichtig.
 4. Eine erfolgreiche Fremdsignatur-Prüfung darf nicht als funktionierender HA-/Unraid-Updatekanal oder als produktive Release Bridge verstanden werden.
+
+## Private pilot – current pending actions (PR #5)
+
+1. Review PR #5 and verify its PR-only offline tests, workflow permissions, exact 18-file diff and absence of automatic triggers. Merge requires separate explicit approval.
+2. Before any signing, independently approve and verify tag v0.0.1 and a draft-only GitHub Release in fab242/MCP. Upload only the noninstallable test fixture under a further explicit asset-upload approval; confirm GitHub-reported numeric asset ID, size and SHA-256.
+3. Obtain explicit approval for the public Sigstore disclosure and the **separate** manual signing run. Never trigger it merely because code merged.
+4. Review privately stored signed Actions artifacts; uploading manifest/bundle to a Release and making a Release public/published each require separate approvals. Positive private Release Contract verification is still outstanding.
+5. GitHub App deployment, HA/Unraid updates, other repositories and live actions remain outside these approvals.

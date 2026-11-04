@@ -1,0 +1,121 @@
+# Manual-only, explicitly consent-gated signer. NOT invoked by PR, push, release or merge.
+# No GitHub write permissions. This workflow must NOT be run without separate approval.
+name: Private Sigstore pilot – MANUAL, public-log consent required
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_release_id:
+        description: "Existing authorized GitHub draft Release ID (no creation)"
+        required: true
+        type: string
+      asset_id:
+        description: "Existing uploaded pilot-card.js asset ID"
+        required: true
+        type: string
+      public_log_ack:
+        description: "Type I_AUTHORIZE_PUBLIC_SIGSTORE_LOG after separate express approval"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: private-sigstore-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign-pilot:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref_type == 'tag' &&
+      github.ref == 'refs/tags/v0.0.1' &&
+      inputs.public_log_ack == 'I_AUTHORIZE_PUBLIC_SIGSTORE_LOG'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout without saved credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate immutable tag ref and ID inputs
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/tags/v0.0.1" ]] || exit 1
+          [[ "$PILOT_DRAFT_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          [[ "$PILOT_ASSET_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          [[ "$(git rev-parse --verify HEAD^{commit})" == "$GITHUB_SHA" ]] || exit 1
+      - name: Fetch existing draft metadata, read-only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output draft-release.json \
+            "https://api.github.com/repos/fab242/MCP/releases/$PILOT_DRAFT_ID"
+      - name: Prepare isolated Python tools
+        shell: bash
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-bridge.lock
+      - name: Validate uploaded asset and create manifest (no release write)
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_prepare_manifest \
+            --release-json draft-release.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 \
+            --commit "$GITHUB_SHA" \
+            --output release-manifest.json
+      - name: Sign original manifest bytes via ephemeral GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m sigstore sign \
+            --no-default-files \
+            --bundle release-manifest.sigstore.json \
+            release-manifest.json
+      - name: Verify genuine Sigstore identity and asset digest
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_verify_signed_bundle \
+            --manifest release-manifest.json \
+            --bundle release-manifest.sigstore.json \
+            --release-json draft-release.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 \
+            --commit "$GITHUB_SHA"
+      - name: Store test-only signed outputs in private Actions artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-sigstore-pilot-review
+          path: |
+            release-manifest.json
+            release-manifest.sigstore.json
+          if-no-files-found: error
+          retention-days: 1

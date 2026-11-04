@@ -1,0 +1,16 @@
+{
+  "id": 41,
+  "tag_name": "v0.0.1",
+  "target_commitish": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "draft": true,
+  "prerelease": false,
+  "assets": [
+    {
+      "id": 99,
+      "name": "pilot-card.js",
+      "state": "uploaded",
+      "size": 176,
+      "digest": "sha256:8ba88d0b2c356a441f101d15347b6e0b9ee18dd4b102635d8b6efa6226a78ad2"
+    }
+  ]
+}

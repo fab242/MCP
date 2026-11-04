@@ -1,0 +1,18 @@
+# DOCUMENTARY EXAMPLE, not a working GitHub App or installed service.
+# No secrets or real installation IDs here; do not use in production unchanged.
+[bridge]
+app_id = 123456
+installation_id = 987654
+bind_port = 8765
+cache_dir = "./.bridge-cache"
+
+[projects.MCP]
+repository = "fab242/MCP"
+workflow = ".github/workflows/private-sigstore-pilot.yml"
+event = "workflow_dispatch"
+max_asset_bytes = 1048576
+
+# Required only for a later independently approved bridge deployment:
+# BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE=/private/app.pem
+# BRIDGE_CLIENTS_FILE=/private/clients.json
+# The pilot fixture is NOT a real HA card; it must never be installed.
