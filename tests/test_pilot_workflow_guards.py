@@ -140,7 +140,7 @@ class PilotWorkflowGuards(unittest.TestCase):
         self.assertNotIn("workflow_dispatch", check)
         self.assertNotIn("sigstore sign", check)
 
-def test_three_isolated_jobs_only_signer_has_oidc(self):
+    def test_three_isolated_jobs_only_signer_has_oidc(self):
         preflight, signer_plus = self.text.split("  sign-pilot:", 1)
         signer, verifier = signer_plus.split("  verify-and-store:", 1)
         self.assertIn("  authorize:", preflight)
