@@ -25,7 +25,7 @@ from tools.pilot_prepare_manifest import (
 
 # FAIL CLOSED. Set only by a separately authorized code PR that pins an
 # independently approved PUBLIC key fingerprint. No private key is stored here.
-TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None
+TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = "cfd978f03831869739119286ea3243db271683d99420850b5a4284c0915028cd"
 DOMAIN = b"MCP-SIGSTORE-PILOT-EXTERNAL-APPROVAL-V1\x00"
 PURPOSE = "private-sigstore-pilot-public-log-and-signature-v1"
 WORKFLOW = ".github/workflows/private-sigstore-pilot.yml"

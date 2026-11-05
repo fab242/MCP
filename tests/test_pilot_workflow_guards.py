@@ -130,7 +130,7 @@ class PilotWorkflowGuards(unittest.TestCase):
         from tools import pilot_verify_approval
         import inspect
         script = inspect.getsource(pilot_verify_approval)
-        self.assertIn("TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None", script)
+        self.assertRegex(script, r'(?m)^TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = "[a-f0-9]{64}"$')
         self.assertNotIn("os.environ.get(\"TRUSTED_APPROVER", script)
         self.assertNotIn("argparse.ArgumentParser(description=\"Allow arbitrary trusted", script)
 
