@@ -85,10 +85,20 @@ class ExternalApprovalTests(unittest.TestCase):
                 now=changes.pop("now", self.now),
             )
 
-    def test_01_default_missing_trust_anchor_denies_real_valid_signature(self):
-        self.assertIsNone(approval.TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256)
-        with self.assertRaisesRegex(PilotError, "No independent approval"):
-            self.check(no_pin=True)
+    def test_01_pinned_trust_anchor_still_denies_missing_or_invalid_pin(self):
+        self.assertEqual(
+            "cfd978f03831869739119286ea3243db271683d99420850b5a4284c0915028cd",
+            approval.TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256,
+        )
+        for invalid_pin in (None, "", "0" * 63):
+            with self.subTest(pin=invalid_pin):
+                with patch.object(approval, "TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256", invalid_pin):
+                    with self.assertRaisesRegex(PilotError, "No independent approval"):
+                        approval.verify_approval(
+                            *self.make_proof(), draft=self.draft, artifact=self.payload,
+                            tag_ref=self.tag_ref, tag=TAG, commit=COMMIT,
+                            release_id=DRAFT_ID, asset_id=ASSET_ID, now=self.now,
+                        )
 
     def test_02_correct_external_ed25519_signature_accepted_with_test_only_pin(self):
         doc = self.check()
