@@ -12,13 +12,34 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout without persisted credentials
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Create isolated Python environment
         run: python3 -m venv .venv
-      - name: Install pinned bridge and test dependencies
-        run: .venv/bin/python -m pip install -r requirements-bridge.lock
+      - name: Resolve ONLY pinned SHA-256 wheels for locked bridge and signer dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest /tmp/mcp-wheelhouse-bridge -r requirements-bridge.lock
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest /tmp/mcp-wheelhouse-pilot -r requirements-pilot-signing.lock
+      - name: Validate exact wheel sets and hashes with zero external packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-bridge.lock --wheelhouse /tmp/mcp-wheelhouse-bridge
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-pilot-signing.lock --wheelhouse /tmp/mcp-wheelhouse-pilot
+      - name: Install bridge and all test dependencies strictly OFFLINE
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pip install --no-index \
+            --find-links=/tmp/mcp-wheelhouse-bridge --only-binary=:all: \
+            --require-hashes -r requirements-bridge.lock
       - name: Offline unit tests
         run: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Compile validator and tests

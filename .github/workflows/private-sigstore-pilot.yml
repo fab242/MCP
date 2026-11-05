@@ -84,11 +84,22 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28" \
             --output tag-ref.json \
             "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"
-      - name: Install pinned test/runtime dependencies
+      - name: Acquire only hash-locked wheels in this NON-OIDC job
         shell: bash
         run: |
+          set -euo pipefail
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest wheelhouse -r requirements-pilot-signing.lock
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-pilot-signing.lock --wheelhouse wheelhouse
+      - name: Install authorization dependencies strictly OFFLINE
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 -m venv .venv
-          .venv/bin/python -m pip install -r requirements-bridge.lock
+          .venv/bin/python -m pip install --no-index \
+            --find-links=wheelhouse --require-hashes --only-binary=:all: \
+            -r requirements-pilot-signing.lock
       - name: Verify independent external signing approval (NO OIDC in this job)
         shell: bash
         env:
@@ -106,6 +117,30 @@ jobs:
             --release-id "$PILOT_DRAFT_ID" \
             --asset-id "$PILOT_ASSET_ID" \
             --tag v0.0.1 --commit "$GITHUB_SHA"
+
+      - name: Prepare exact reviewed manifest in non-OIDC job
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_prepare_manifest \
+            --release-json draft-release.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 --commit "$GITHUB_SHA" \
+            --output release-manifest.json
+      - name: Transfer SHA-256-approved preparation (not a GitHub Release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-pilot-preflight
+          path: |
+            wheelhouse/
+            release-manifest.json
+          if-no-files-found: error
+          retention-days: 1
 
   sign-pilot:
     # Reruns and races also fail closed: repeat EVERY approval check in this
@@ -128,6 +163,17 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Download prepared wheels and manifest from THIS run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mcp-pilot-preflight
+          path: preflight
+      - name: Verify exact wheels with STDLIB before any installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-pilot-signing.lock --wheelhouse preflight/wheelhouse
       - name: Revalidate signing ref and IDs
         shell: bash
         env:
@@ -158,11 +204,14 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28" \
             --output tag-ref.json \
             "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"
-      - name: Install pinned runtime dependencies
+      - name: Install strictly local hash-verified wheels; NO INDEX
         shell: bash
         run: |
+          set -euo pipefail
           python3 -m venv .venv
-          .venv/bin/python -m pip install -r requirements-bridge.lock
+          .venv/bin/python -m pip install --no-index \
+            --find-links=preflight/wheelhouse --require-hashes --only-binary=:all: \
+            -r requirements-pilot-signing.lock
       - name: Mandatory SECOND approval and digest check before Sigstore OIDC signing
         shell: bash
         env:
@@ -195,6 +244,11 @@ jobs:
             --tag v0.0.1 \
             --commit "$GITHUB_SHA" \
             --output release-manifest.json
+      - name: Require byte-for-byte agreement with approved PRE-OIDC manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp --silent preflight/release-manifest.json release-manifest.json
       - name: Sign original manifest bytes via ephemeral GitHub OIDC
         shell: bash
         run: |
@@ -203,7 +257,99 @@ jobs:
             --no-default-files \
             --bundle release-manifest.sigstore.json \
             release-manifest.json
-      - name: Verify genuine Sigstore identity and asset digest
+      - name: Save short-lived signature material for independent NO-OIDC review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-pilot-signed-unverified
+          path: |
+            release-manifest.json
+            release-manifest.sigstore.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-and-store:
+    # Independent verification job has no OIDC access or release write scope.
+    needs: [authorize, sign-pilot]
+    if: >-
+      needs.authorize.result == 'success' &&
+      needs.sign-pilot.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref == 'refs/tags/v0.0.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout reviewed source without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Read prepared hash-locked wheelhouse
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mcp-pilot-preflight
+          path: preflight
+      - name: Read unverified signature material
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mcp-pilot-signed-unverified
+          path: signed-evidence
+      - name: Verify local wheels before running third-party verification code
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-pilot-signing.lock --wheelhouse preflight/wheelhouse
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --no-index \
+            --find-links=preflight/wheelhouse --require-hashes --only-binary=:all: \
+            -r requirements-pilot-signing.lock
+      - name: Read current GitHub draft and tag pointer for independent verification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+        run: |
+          set -euo pipefail
+          [[ "$PILOT_DRAFT_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          [[ "$PILOT_ASSET_ID" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output draft-release.json \
+            "https://api.github.com/repos/fab242/MCP/releases/$PILOT_DRAFT_ID"
+          curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output tag-ref.json \
+            "https://api.github.com/repos/fab242/MCP/git/ref/tags/v0.0.1"
+      - name: Verify fresh tag and independent external approval again
+        shell: bash
+        env:
+          PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
+          PILOT_ASSET_ID: ${{ inputs.asset_id }}
+          PILOT_APPROVAL_PAYLOAD_B64: ${{ inputs.approval_payload_b64 }}
+          PILOT_APPROVAL_SIGNATURE_B64: ${{ inputs.approval_signature_b64 }}
+          PILOT_APPROVAL_PUBLIC_KEY_B64: ${{ inputs.approval_public_key_b64 }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m tools.pilot_verify_approval \
+            --release-json draft-release.json \
+            --tag-ref-json tag-ref.json \
+            --artifact tests/fixtures/private-pilot/pilot-card.js \
+            --release-id "$PILOT_DRAFT_ID" \
+            --asset-id "$PILOT_ASSET_ID" \
+            --tag v0.0.1 --commit "$GITHUB_SHA"
+      - name: Require original signed manifest equals approved preflight bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp --silent preflight/release-manifest.json signed-evidence/release-manifest.json
+      - name: Verify real Sigstore GitHub identity OFFLINE without OIDC
         shell: bash
         env:
           PILOT_DRAFT_ID: ${{ inputs.draft_release_id }}
@@ -211,20 +357,19 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/python -m tools.pilot_verify_signed_bundle \
-            --manifest release-manifest.json \
-            --bundle release-manifest.sigstore.json \
+            --manifest signed-evidence/release-manifest.json \
+            --bundle signed-evidence/release-manifest.sigstore.json \
             --release-json draft-release.json \
             --artifact tests/fixtures/private-pilot/pilot-card.js \
             --release-id "$PILOT_DRAFT_ID" \
             --asset-id "$PILOT_ASSET_ID" \
-            --tag v0.0.1 \
-            --commit "$GITHUB_SHA"
-      - name: Store reviewed outputs in private one-day Actions artifact
+            --tag v0.0.1 --commit "$GITHUB_SHA"
+      - name: Retain verified signed outputs only in private short-lived Actions artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: private-sigstore-pilot-review
           path: |
-            release-manifest.json
-            release-manifest.sigstore.json
+            signed-evidence/release-manifest.json
+            signed-evidence/release-manifest.sigstore.json
           if-no-files-found: error
           retention-days: 1
