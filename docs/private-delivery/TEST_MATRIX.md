@@ -53,3 +53,24 @@
 - Workflow static tests enforce only `workflow_dispatch`, fixed tag/repository, explicit public-transparency-log input and read-only GitHub permissions plus OIDC; no release-write, automatic signing or host deployment.
 - The former 70 real/public-positive and regression tests must remain successful.
 - Positive cryptographic verification of the **private fab242/MCP signer** remains a later live test requiring independent sign/asset/release approvals. Do not call mock-based tests a successful private cryptographic signature.
+
+## PR #7 – OIDC/supply-chain hardening, acceptance matrix
+
+- PR-only CI resolves the **two** fully hash-locked Python 3.12 Linux
+  x86_64 wheel sets, verifies every on-disk wheel filename and SHA-256
+  with a dependency-free checker, then installs all test packages from
+  disk only and runs the full existing suite.
+- Missing, extra, renamed, symlinked, modified, wrong-version, wrong
+  package, source distribution, unpinned or un-hashed files must fail
+  closed; a wrong Python ABI or runner platform must fail closed.
+- Static tests verify only `workflow_dispatch`, single OIDC-capable
+  signer job, first-stage approval and digest validation, no network
+  `pip install` in OIDC, a real second external authorization check,
+  byte-for-byte manifest comparison, independently OIDC-free verification,
+  pinned external actions and no GitHub Release write permission.
+- PR CI must preserve all **127 pre-existing tests**, including the
+  genuine public Sigstore cryptographic positive/negative tests.
+  Add wheelhouse and workflow security tests, compileall checks and
+  real pinned-hash downloads; no mock-based private signer success claim.
+- **No manual signing or key activation test** is authorized.
+  `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256` must still be `None`.

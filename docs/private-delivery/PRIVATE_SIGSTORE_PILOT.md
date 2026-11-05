@@ -216,3 +216,71 @@ JSON, tag ref changes and missing public-log consent all rejected.
 All previous real *public* Sigstore tests remain passing; there is
 still **no real private signing integration test** until distinct
 future permissions are granted.
+
+## PR #7 – hash-locked runtime and OIDC-isolated three-job workflow
+
+**Scope: code-only.** No tag, Release, draft, GitHub settings, private keys,
+Sigstore signatures or public Rekor events are created or authorized.
+
+1. The only workflow trigger is still `workflow_dispatch` on the fixed
+   pilot `refs/tags/v0.0.1`. A separate external signed approval and
+   literal public-log acknowledgement are still required.
+2. `authorize` is an **unprivileged preparation job**, with
+   `contents: read` only and NO OIDC. It downloads precisely the wheels
+   pinned in `requirements-pilot-signing.lock` with pip
+   `--only-binary=:all: --require-hashes`. A Python-stdlib-only
+   `tools.pilot_check_wheelhouse` checks every exact filename, SHA-256,
+   no extras, no symlinks and the Ubuntu 24.04/Python 3.12 x86_64 target.
+   An isolated environment is populated using `--no-index`.
+   It verifies actual Ed25519 approval, tag/draft and artifact SHA-256;
+   only then it builds the exact canonical v1 manifest.
+3. `authorize` places only the approved short-lived wheelhouse and
+   unsigned manifest in a private one-day GitHub Actions artifact.
+   **This is not a GitHub Release asset or an installation.**
+4. `sign-pilot` is the **only** job with `id-token: write`.
+   It obtains that specific artifact from the same run via the SHA-pinned
+   `actions/download-artifact`. BEFORE installing any Python wheels it
+   executes the stdlib-only exact SHA-256 wheelhouse check. Pip runs only
+   with `--no-index --find-links --only-binary --require-hashes`, with
+   no online resolver or dynamic Python dependencies.
+5. The sign job re-fetches the GitHub draft and tag, rechecks the actual
+   external Ed25519 proof and digest, regenerates the manifest and compares
+   it **byte-for-byte** with the prior independently approved bytes.
+   Only then may it invoke Sigstore. It uploads the bundle to an
+   *unverified*, short-lived private Actions artifact, not to a Release.
+6. `verify-and-store` runs WITHOUT OIDC or release write permissions.
+   It independently rechecks wheel SHA-256 and external authorization,
+   local byte-equality of approved and signed manifests, GitHub draft/tag,
+   and the genuine offline `SigstoreVerifier.verify()`. Only successful
+   verification may produce the final short-lived reviewed artifact.
+
+### Platform and lock provenance
+
+The wheel files were downloaded **in the unprivileged PR CI runner** on
+Ubuntu 24.04 Python 3.12 Linux x86_64 in GitHub run
+`41997601576`. The runner computed SHA-256 over the actual bytes of
+**34 bridge wheels and 34 pilot wheels**. The two checked-in lock files
+contain the exact filenames, versions and hashes of those real wheels.
+The two closures differ (for example PyJWT), so mixing wheelhouse contents
+is intentionally forbidden. The lock is platform-specific and must fail
+closed on other Python versions, CPU architectures or operating systems.
+No sdist fallback, unpinned transitive package or alternate file hash is
+permitted. Separate reviewed code PRs are needed for any lock update.
+
+### Remaining threat boundaries
+
+- A GitHub Actions OIDC token permission applies to the WHOLE sign job;
+  it is not granted only to the Sigstore step. Pinning actions, verifying
+  the wheelhouse before installation and avoiding all online pip operations
+  minimizes but cannot remove that inherent job-level capability.
+- Untrusted GitHub artifacts are validated independently. GitHub's own
+  artifact digest warning alone is not a fail-closed integrity check;
+  wheel hashes and exact manifest bytes are hard requirements.
+- A compromised *approved* dependency can still execute code, even with
+  valid hashes; hashes ensure exact bytes, not benevolence. Do not activate
+  the external approver key before GitHub tag/branch/workflow protections
+  and an independent security review.
+- The Ed25519 trust fingerprint is STILL `None` and never supplied by
+  a workflow input. No private signer or approver identity is live.
+- Public Sigstore entry consent is still a separate deliberate approval.
+  Nor does this PR create releases or install in HA/Unraid.

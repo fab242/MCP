@@ -77,3 +77,23 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
   und zu prüfen.
 - Ein Code-Merge aktiviert weder einen Genehmigungsschlüssel noch eine
   GitHub-Environment-Sperre; alle produktiven Freigabegrenzen bleiben.
+
+## 05.11.2026 – PR #7: Hash-locked OIDC signing isolation (code-only)
+
+- Divide manual private Sigstore pilot into three jobs:
+  unprivileged `authorize` (+ manifest/wheelhouse preparation),
+  minimal OIDC `sign-pilot`, independently unprivileged
+  `verify-and-store`. No automatic dispatch.
+- Hash-pin **all** transitive Python wheels for the reviewed Python 3.12
+  Ubuntu 24.04 x86_64 GitHub runner; two distinct, complete lock files
+  for bridge/tests and pilot signing. No sdist, foreign wheel, package
+  index or unverified fallback in privileged job.
+- Fail-closed wheelhouse verification uses only Python standard library
+  before package installation, checks exact filenames and file contents.
+  Both signer and verifier compare received artifacts against fresh
+  authorization, GitHub draft/tag metadata and signed manifest bytes.
+- Pinned GitHub actions and short-lived private Actions artifacts do
+  not imply an approved GitHub Release or transparent public signing.
+- Ed25519 approver trust pin stays **unset**. A future activation
+  requires separate authorization; so do GitHub reference protections,
+  public Rekor disclosure, signer runs, Releases and installations.

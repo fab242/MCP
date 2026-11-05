@@ -72,3 +72,36 @@ Ein positiver `sigstore verify github --offline`-Lauf bestätigt kryptografische
   enforcement, one-time approval consumption or production signing.
 - Sigstore public transparency logging is a separate, potentially
   irreversible disclosure; no approval/consent or live signing is implied.
+
+## Phase 5 – PR #7 offline hash-locked supply chain and minimal OIDC scope
+
+- Only the fixed manual pilot workflow's `sign-pilot` job has
+  `id-token: write`; `authorize` and `verify-and-store` have
+  `contents: read` only, and no job has GitHub Release write access.
+- All **Python 3.12 Ubuntu 24.04 Linux x86_64** dependencies (including
+  transitive) for bridge tests and the pilot signer are locked to exact
+  SHA-256 hashes of wheels actually downloaded by GitHub PR CI.
+  Requirements use `--require-hashes --only-binary=:all:`, not source
+  tarballs. CI and manual signer check their entire wheelhouse with
+  stdlib before any third-party installation.
+- The OIDC-bearing job has **NO pip network resolution**:
+  `pip install --no-index --find-links=<verified wheelhouse>
+  --require-hashes --only-binary=:all:`. The supplied GitHub Actions
+  artifact integrity warning is not trusted without wheel SHA-256 and
+  manifest-byte comparisons.
+- The sign job re-fetches the real GitHub draft and immutable lightweight
+  tag after preparation, repeats the Ed25519 approval verification before
+  Sigstore and compares original manifest bytes with the independently
+  approved, pre-OIDC manifest. Independent no-OIDC verification again
+  validates Sigstore signature, identity, digest and approval before
+  producing an artifact for review.
+- All external `uses:` actions remain pinned to verified Git commit SHAs.
+  The run remains manual-only; no tag, GitHub Release, signing, upload,
+  public Rekor entry, secret or configuration change is authorized by PR #7.
+- **Residual:** OIDC permission is still job-wide, not step-wide;
+  a compromised OS runner, checked-out workflow or hash-approved package
+  could compromise the signer. GitHub branch/tag/workflow protection,
+  bypass controls and a separately authorized external Ed25519 approver
+  key remain mandatory before any live signer run.
+- `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None` is unchanged.
+  The lock update and PR tests are not a live private Sigstore proof.

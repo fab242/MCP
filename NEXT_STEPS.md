@@ -58,3 +58,21 @@ Keine Installation aus einem GitHub-Commit oder Merge ableiten.
    erfordern jeweils getrennte ausdrückliche Freigaben.
 6. Signatur- und private Release-Bridge-End-to-End-Prüfung sowie
    HA-/Unraid-Installationen bleiben eigenständig genehmigungspflichtig.
+
+## PR #7 – supply-chain and OIDC isolation
+
+1. Review PR #7's exact twelve-file scope (three additions and nine
+   modified files), actual wheel SHA-256 provenance and GitHub PR-only
+   tests; independently authorize any later merge.
+2. Check actual tag/branch/workflow rulesets, Actions permissions and
+   admin-bypass capabilities. Apply protections only after separate
+   GitHub settings approval.
+3. Arrange independently stored and controlled Ed25519 approval key.
+   Its public-key SHA-256 fingerprint must be reviewed in an
+   independently authorized new code PR; the actual default stays
+   `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = None`.
+4. Tag v0.0.1, GitHub draft, harmless asset upload, public Sigstore
+   disclosure, proof creation and manual signing need distinct explicit
+   approvals. No step is triggered by the PR or merging code.
+5. A real private Sigstore signed-release test, GitHub App/Bridge and
+   HA-/Unraid-integration require their own distinct permissions.
