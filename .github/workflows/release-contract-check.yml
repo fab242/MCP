@@ -23,3 +23,26 @@ jobs:
         run: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Compile validator and tests
         run: .venv/bin/python -m compileall -q bridge tools tests
+
+      - name: Resolve reproducible wheel SHA-256 candidates for approved lock files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mcp-wheelhouse-bridge /tmp/mcp-wheelhouse-pilot
+          python3 -m pip download --only-binary=:all: --dest /tmp/mcp-wheelhouse-bridge -r requirements-bridge.lock
+          python3 -m pip download --only-binary=:all: --dest /tmp/mcp-wheelhouse-pilot 'sigstore==4.5.1' 'jsonschema==4.23.0'
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from pip._vendor.packaging.utils import parse_wheel_filename
+          for group in ('bridge', 'pilot'):
+              wheels = sorted(Path('/tmp/mcp-wheelhouse-' + group).glob('*.whl'))
+              if not wheels:
+                  raise RuntimeError('No wheels resolved')
+              print('MCP_SHA256_BEGIN_' + group.upper(), flush=True)
+              for wheel in wheels:
+                  package, version, _, _ = parse_wheel_filename(wheel.name)
+                  checksum = hashlib.sha256(wheel.read_bytes()).hexdigest()
+                  print(f'{package}=={version} --hash=sha256:{checksum} # {wheel.name}', flush=True)
+              print('MCP_SHA256_END_' + group.upper(), flush=True)
+          PY
