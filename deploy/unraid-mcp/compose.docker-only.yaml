@@ -1,11 +1,12 @@
-# PROPOSAL ONLY — NOT DEPLOYABLE. No image digests or runtime keys are known.
-# Do not start this stack; SDK v2 dependency lock, operator channel, and
-# rollback-resistant remote consume anchor are NOT implemented/verified.
+# SOURCE CONTRACT ONLY: NOT DEPLOYABLE WITHOUT SEPARATE LIVE APPROVAL.
+# All image variables MUST refer to independently verified OCI manifest digests.
+# Real external rollback-resistant anchor, external operator key, CA trust,
+# hashed wheel lock and Unraid 7.3.4 permissions require separate verification.
 name: unraid-chatgpt-docker-only-proposal
 
 services:
   docker-only-mcp:
-    image: ${DOCKER_ONLY_MCP_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    image: ${DOCKER_ONLY_MCP_IMAGE:?Pin independently verified docker-only-mcp OCI sha256 digest}
     init: true
     read_only: true
     user: "10001:10001"
@@ -13,18 +14,24 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 256m
-    networks: [tunnel_link, authority_link, unraid_link]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=16m]
+    networks: [tunnel_link, authority_link, unraid_read_egress]
+    volumes:
+      - type: bind
+        source: ${PRIVATE_ALLOWLIST_FILE:?Reviewed private allowlist JSON path}
+        target: /config/allowlist.json
+        read_only: true
     environment:
-      UNRAID_URL: ${UNRAID_URL:?Exact HTTPS GraphQL /graphql endpoint required}
-      UNRAID_READ_API_KEY: ${UNRAID_READ_API_KEY:?Dedicated read-only Unraid key}
+      UNRAID_URL: ${UNRAID_URL:?Exact verified HTTPS Unraid /graphql endpoint}
+      UNRAID_READ_API_KEY: ${UNRAID_READ_API_KEY:?Dedicated Docker read-only key}
       DOCKER_ONLY_ALLOWLIST: /config/allowlist.json
       AUTHORITY_URL: http://docker-authority:3900/execute
-      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Independent internal bearer}
-      DOCKER_ONLY_MCP_TOKEN: ${DOCKER_ONLY_MCP_TOKEN:?Internal MCP bearer}
-    # Never mount operator private key, permit journal, Unraid write key or docker.sock.
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Dedicated bearer token}
+      DOCKER_ONLY_MCP_TOKEN: ${DOCKER_ONLY_MCP_TOKEN:?Separate MCP bearer token}
+    # Never mount operator key, approval inbox, replay journal or Docker socket.
 
   docker-authority:
-    image: ${DOCKER_AUTHORITY_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    image: ${DOCKER_AUTHORITY_IMAGE:?Pin independently verified writer OCI sha256 digest}
     init: true
     read_only: true
     user: "10002:10002"
@@ -32,17 +39,36 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 256m
-    networks: [authority_link, unraid_link]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=16m]
+    networks: [authority_link, unraid_write_egress]
+    volumes:
+      - type: bind
+        source: ${PRIVATE_ALLOWLIST_FILE:?Reviewed private allowlist JSON path}
+        target: /config/allowlist.json
+        read_only: true
+      - type: bind
+        source: ${PRIVATE_OPERATOR_INBOX:?Out-of-band operator-signed permit directory}
+        target: /operator-inbox
+        read_only: true
+      - type: bind
+        source: ${PRIVATE_OPERATOR_PUBLIC_KEY:?Operator verification PEM path}
+        target: /config/operator-public.pem
+        read_only: true
     environment:
-      UNRAID_URL: ${UNRAID_URL:?Exact HTTPS GraphQL /graphql endpoint required}
-      UNRAID_WRITE_API_KEY: ${UNRAID_WRITE_API_KEY:?Separate scoped Unraid write key}
-      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Independent internal bearer}
-      TRUSTED_CONSUME_ANCHOR: ${TRUSTED_CONSUME_ANCHOR:?External rollback-resistant anchor required}
-    # Operator-signed inbox, trusted anchor client, protected credentials and
-    # lifecycle are NOT available: this container must not be deployed.
+      AUTHORITY_ENABLE_WRITES: ${AUTHORITY_ENABLE_WRITES:-disabled}
+      AUTHORITY_ID: ${AUTHORITY_ID:?Distinct external anchor identity}
+      AUTHORITY_ALLOWLIST: /config/allowlist.json
+      AUTHORITY_APPROVAL_INBOX: /operator-inbox
+      AUTHORITY_PUBLIC_KEY: /config/operator-public.pem
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Dedicated bearer token}
+      UNRAID_URL: ${UNRAID_URL:?Exact verified HTTPS Unraid /graphql endpoint}
+      UNRAID_WRITE_API_KEY: ${UNRAID_WRITE_API_KEY:?Dedicated Docker-only update key}
+      ANCHOR_URL: ${ANCHOR_URL:?Externally hosted TLS /v1/consume outside Unraid restore domain}
+      ANCHOR_TOKEN: ${ANCHOR_TOKEN:?Independent anchor bearer token}
+    # Default AUTHORITY_ENABLE_WRITES=disabled: fail closed.
 
   tunnel-client:
-    image: ${TUNNEL_CLIENT_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    image: ${TUNNEL_CLIENT_IMAGE:?Pin independently verified tunnel-client OCI sha256 digest}
     init: true
     read_only: true
     user: "10003:10003"
@@ -50,22 +76,27 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 256m
-    depends_on: [docker-only-mcp]
     networks: [tunnel_link]
+    depends_on: [docker-only-mcp]
     environment:
-      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Tunnel runtime key required}
-      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Existing authorized tunnel ID required}
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Restricted tunnel runtime key}
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Separate tunnel live approval}
       MCP_SERVER_URL: http://docker-only-mcp:3000/mcp
-      MCP_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?Required}"
-      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?Required}"
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?MCP bearer token}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?MCP bearer token}"
 
 networks:
   tunnel_link:
     driver: bridge
-    internal: false # Egress firewall needed. No inbound published ports.
+    internal: false
   authority_link:
     driver: bridge
     internal: true
-  unraid_link:
+  unraid_read_egress:
     driver: bridge
-    internal: false # External network policy must restrict to the Unraid API.
+    internal: false
+  unraid_write_egress:
+    driver: bridge
+    internal: false
+# WARNING: bridge networks alone do not implement destination egress ACLs.
+# Install only after independently approved outbound filtering and host policies.
