@@ -1,72 +1,79 @@
-"""Four-tool Streamable HTTP MCP adapter; runtime NOT deployed or integrated."""
+"""Four-tool MCP SDK v2 Streamable HTTP facade. No write credential or permit DB."""
 from __future__ import annotations
 import contextlib
 import hmac
 import os
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from .core import ApprovalStore, DockerOnly, UnraidGraphQL, load_targets
+from .authority_client import AuthorityClient
+from .core import Denied, load_targets
+from .proxy import DockerFacade
+from .transport import GraphQL
 
 def build_application():
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.transport_security import TransportSecuritySettings
     from starlette.applications import Starlette
     from starlette.routing import Mount
 
-    token = os.environ['DOCKER_ONLY_MCP_TOKEN']
-    if len(token.encode()) < 32:
-        raise RuntimeError('MCP bearer token too short')
-    verify_key = serialization.load_pem_public_key(
-        Path(os.environ['DOCKER_ONLY_APPROVAL_PUBLIC_KEY']).read_bytes())
-    if not isinstance(verify_key, Ed25519PublicKey):
-        raise RuntimeError('Approval authority must be Ed25519')
-    svc = DockerOnly(UnraidGraphQL(os.environ['UNRAID_URL'], os.environ['UNRAID_API_KEY']),
-        load_targets(Path(os.environ['DOCKER_ONLY_ALLOWLIST'])),
-        ApprovalStore(Path(os.environ['DOCKER_ONLY_APPROVAL_DB']), verify_key))
-    mcp = FastMCP('Unraid Docker Only', json_response=True, stateless_http=True)
+    bearer = os.environ['DOCKER_ONLY_MCP_TOKEN']
+    if len(bearer.encode()) < 32:
+        raise Denied('MCP bearer must have at least 32 bytes')
+    reader = GraphQL(os.environ['UNRAID_URL'], os.environ['UNRAID_READ_API_KEY'])
+    authority = AuthorityClient(os.environ['AUTHORITY_URL'],
+                                os.environ['AUTHORITY_INTERNAL_TOKEN'])
+    facade = DockerFacade(reader, authority, load_targets(Path(os.environ['DOCKER_ONLY_ALLOWLIST'])))
+    mcp = MCPServer('Unraid Docker Only')
 
     @mcp.tool()
     def docker_list_allowed() -> list[dict]:
-        """List only exact allowlisted Unraid Docker containers."""
-        return svc.docker_list_allowed()
+        """List only allowed Docker containers; no other Unraid data."""
+        return facade.docker_list_allowed()
 
     @mcp.tool()
     def docker_get_status(name: str) -> dict:
-        """Read status by exact configured allowlisted container name."""
-        return svc.docker_get_status(name)
+        """Read exactly one allowed Docker container's status."""
+        return facade.docker_get_status(name)
 
     @mcp.tool()
-    def docker_start_allowed(name: str) -> dict:
-        """Start a container only with independent, signed, single-use approval."""
-        return svc.docker_start_allowed(name)
+    def docker_start_allowed(name: str, request_id: str) -> dict:
+        """Request an independently signed one-use Docker start."""
+        return facade.docker_start_allowed(name, request_id)
 
     @mcp.tool()
-    def docker_stop_allowed(name: str) -> dict:
-        """Stop a container only with independent, signed, single-use approval."""
-        return svc.docker_stop_allowed(name)
+    def docker_stop_allowed(name: str, request_id: str) -> dict:
+        """Request an independently signed one-use Docker stop."""
+        return facade.docker_stop_allowed(name, request_id)
+
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=['docker-only-mcp', 'docker-only-mcp:3000'],
+        allowed_origins=[])
+    child = mcp.streamable_http_app(streamable_http_path='/',
+        stateless_http=True, json_response=True, max_request_body_size=65536,
+        transport_security=security, host='0.0.0.0')
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
         async with mcp.session_manager.run():
             yield
 
-    class BearerASGI:
-        def __init__(self, inner):
-            self.inner = inner
+    host = Starlette(routes=[Mount('/mcp', app=child)], lifespan=lifespan)
+    token = ('Bearer ' + bearer).encode()
 
+    class BearerASGI:
         async def __call__(self, scope, receive, send):
             if scope['type'] == 'http':
-                authorization = dict(scope.get('headers', [])).get(b'authorization', b'')
-                if not hmac.compare_digest(authorization, b'Bearer ' + token.encode()):
+                given = dict(scope.get('headers', [])).get(b'authorization', b'')
+                if not hmac.compare_digest(given, token):
                     await send({'type': 'http.response.start', 'status': 401,
-                                'headers': [(b'content-type', b'text/plain')]})
+                                'headers': [(b'content-type', b'text/plain'),
+                                          (b'cache-control', b'no-store')]})
                     await send({'type': 'http.response.body', 'body': b'Unauthorized'})
                     return
-            await self.inner(scope, receive, send)
+            await host(scope, receive, send)
 
-    app = Starlette(routes=[Mount('/', app=mcp.streamable_http_app())], lifespan=lifespan)
-    return BearerASGI(app)
+    return BearerASGI()
 
 def main():
     import uvicorn
