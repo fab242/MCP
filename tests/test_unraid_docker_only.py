@@ -25,7 +25,7 @@ class FakeGraphQL:
 
     def execute(self, kind, cid=None):
         self.calls.append((kind, cid))
-        if self.fail:
+        if self.fail and kind in ('start', 'stop'):
             raise Denied('Simulated failure')
         item = {'id': self.cid, 'names': ['/' + self.name],
                 'state': self.state, 'status': 'simulated'}
