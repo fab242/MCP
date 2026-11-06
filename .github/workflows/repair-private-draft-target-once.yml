@@ -1,0 +1,33 @@
+# One-time admin repair. No automatic triggers, no release publishing or assets.
+name: Repair private MCP v0.0.1 draft target (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type REPAIR_DRAFT_436177288 after separate explicit run approval"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  repair:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'REPAIR_DRAFT_436177288'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout reviewed one-time repair script without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check and repair only the authorized private Draft target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.pilot_repair_draft_target_once
