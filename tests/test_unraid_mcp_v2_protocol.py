@@ -11,7 +11,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from starlette.testclient import TestClient
+try:
+    from starlette.testclient import TestClient
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # Legacy offline CI uses a separate wheelhouse without SDK v2.
+    TestClient = None
 from tools.unraid_docker_only import server
 from tools.unraid_docker_only.core import Denied
 
@@ -32,6 +36,7 @@ class BlockedWriter:
     def execute(self, *, name, action, request_id):
         raise Denied('No independently signed permit')
 
+@unittest.skipUnless(TestClient is not None, 'SDK v2 tests run in separate SHA256-locked CI job')
 class McpHttpTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
