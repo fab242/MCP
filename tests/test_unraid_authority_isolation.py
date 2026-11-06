@@ -170,6 +170,13 @@ class Tests(unittest.TestCase):
         with self.assertRaises(Denied): GraphQL('https://unraid.local/other', 'k'*16)
         with self.assertRaises(Denied): GraphQL('https://unraid.local/graphql', 'k'*16).execute('array')
 
+    def test_default_graphql_client_disallows_docker_writes(self):
+        reader = GraphQL('https://unraid.example.invalid/graphql', 'r'*32)
+        with self.assertRaises(Denied):
+            reader.execute('start', CID)
+        with self.assertRaises(Denied):
+            reader.execute('stop', CID)
+
     def test_authority_only_fixed_internal_endpoint(self):
         for url in ('https://docker-authority:3900/execute',
                     'http://evil:3900/execute',
