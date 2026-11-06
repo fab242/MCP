@@ -100,7 +100,7 @@ def main():
             os.environ['ANCHOR_URL'], os.environ['ANCHOR_TOKEN'],
             ca_file=os.environ.get('ANCHOR_CA_FILE') or None),
         graphql=GraphQL(
-            os.environ['UNRAID_URL'], os.environ['UNRAID_WRITE_API_KEY']))
+            os.environ['UNRAID_URL'], os.environ['UNRAID_WRITE_API_KEY'], allow_writes=True))
     inbox = OperatorInbox(Path(os.environ['AUTHORITY_APPROVAL_INBOX']))
     server = HTTPServer(('0.0.0.0', 3900), make_handler(executor, token, inbox))
     server.timeout = 3
