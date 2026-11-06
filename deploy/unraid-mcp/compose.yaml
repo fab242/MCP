@@ -1,0 +1,66 @@
+# PROPOSAL ONLY. Do not deploy without separate live approval.
+# All required values reside in a separately secured, untracked .env.
+# Both images MUST be pinned to a reviewed sha256 digest before any deployment.
+name: unraid-chatgpt-mcp
+
+services:
+  unraid-mcp:
+    image: ${UNRAID_MCP_IMAGE:?Set reviewed lemanjo/unraid-mcp image at immutable digest}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    networks:
+      - private-mcp
+    environment:
+      UNRAID_URL: ${UNRAID_URL:?Set exact HTTPS GraphQL endpoint or web origin}
+      UNRAID_API_KEY: ${UNRAID_API_KEY:?Set dedicated least-privileged Unraid key}
+      UNRAID_CA_CERT_PATH: ${UNRAID_CA_CERT_PATH:-}
+      UNRAID_TLS_SKIP_VERIFY: "false"
+      UNRAID_ALLOW_MUTATIONS: "true"
+      UNRAID_ALLOW_DESTRUCTIVE_MUTATIONS: "false"
+      MCP_ALLOW_FILE_WRITES: "false"
+      MCP_TRANSPORT: http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3000"
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set independent random MCP bearer token}
+      MCP_ALLOWED_HOSTS: unraid-mcp
+      MCP_MAX_REQUEST_BYTES: "65536"
+      MCP_HTTP_REQUEST_TIMEOUT_MS: "30000"
+    # No host ports. No docker.sock. No host/appdata mounts.
+
+  tunnel-client:
+    image: ${TUNNEL_CLIENT_IMAGE:?Set reviewed openai/tunnel-client image at immutable digest}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    depends_on:
+      - unraid-mcp
+    networks:
+      - private-mcp
+    environment:
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Set restricted OpenAI tunnel runtime key}
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Set approved tunnel ID}
+      MCP_SERVER_URL: http://unraid-mcp:3000/mcp
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${MCP_AUTH_TOKEN:?Set MCP bearer token}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${MCP_AUTH_TOKEN:?Set MCP bearer token}"
+      LOG_FORMAT: json
+      LOG_LEVEL: info
+      HEALTH_LISTEN_ADDR: "127.0.0.1:8080"
+    # Outbound HTTPS to OpenAI only; no internet-facing listener or port.
+
+networks:
+  private-mcp:
+    driver: bridge
+    internal: false # Tunnel client MUST reach api.openai.com:443; still no inbound ports.
