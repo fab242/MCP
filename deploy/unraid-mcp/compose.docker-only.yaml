@@ -1,0 +1,71 @@
+# PROPOSAL ONLY — NOT DEPLOYABLE. No image digests or runtime keys are known.
+# Do not start this stack; SDK v2 dependency lock, operator channel, and
+# rollback-resistant remote consume anchor are NOT implemented/verified.
+name: unraid-chatgpt-docker-only-proposal
+
+services:
+  docker-only-mcp:
+    image: ${DOCKER_ONLY_MCP_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [tunnel_link, authority_link, unraid_link]
+    environment:
+      UNRAID_URL: ${UNRAID_URL:?Exact HTTPS GraphQL /graphql endpoint required}
+      UNRAID_READ_API_KEY: ${UNRAID_READ_API_KEY:?Dedicated read-only Unraid key}
+      DOCKER_ONLY_ALLOWLIST: /config/allowlist.json
+      AUTHORITY_URL: http://docker-authority:3900/execute
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Independent internal bearer}
+      DOCKER_ONLY_MCP_TOKEN: ${DOCKER_ONLY_MCP_TOKEN:?Internal MCP bearer}
+    # Never mount operator private key, permit journal, Unraid write key or docker.sock.
+
+  docker-authority:
+    image: ${DOCKER_AUTHORITY_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    init: true
+    read_only: true
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [authority_link, unraid_link]
+    environment:
+      UNRAID_URL: ${UNRAID_URL:?Exact HTTPS GraphQL /graphql endpoint required}
+      UNRAID_WRITE_API_KEY: ${UNRAID_WRITE_API_KEY:?Separate scoped Unraid write key}
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_TOKEN:?Independent internal bearer}
+      TRUSTED_CONSUME_ANCHOR: ${TRUSTED_CONSUME_ANCHOR:?External rollback-resistant anchor required}
+    # Operator-signed inbox, trusted anchor client, protected credentials and
+    # lifecycle are NOT available: this container must not be deployed.
+
+  tunnel-client:
+    image: ${TUNNEL_CLIENT_IMAGE:?Supply an independently verified OCI sha256 image digest}
+    init: true
+    read_only: true
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    depends_on: [docker-only-mcp]
+    networks: [tunnel_link]
+    environment:
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Tunnel runtime key required}
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Existing authorized tunnel ID required}
+      MCP_SERVER_URL: http://docker-only-mcp:3000/mcp
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?Required}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_ONLY_MCP_TOKEN:?Required}"
+
+networks:
+  tunnel_link:
+    driver: bridge
+    internal: false # Egress firewall needed. No inbound published ports.
+  authority_link:
+    driver: bridge
+    internal: true
+  unraid_link:
+    driver: bridge
+    internal: false # External network policy must restrict to the Unraid API.
