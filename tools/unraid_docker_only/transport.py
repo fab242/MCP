@@ -23,18 +23,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 class GraphQL:
-    def __init__(self, endpoint: str, api_key: str, *, opener=None):
+    def __init__(self, endpoint: str, api_key: str, *, allow_writes: bool = False, opener=None):
         u = urlsplit(endpoint)
         if (u.scheme != 'https' or not u.hostname or u.username or u.password
                 or u.query or u.fragment or u.path != '/graphql'
                 or not isinstance(api_key, str) or len(api_key) < 12):
             raise Denied('Verified fixed HTTPS GraphQL endpoint required')
         self.endpoint, self.api_key = endpoint, api_key
+        self.allow_writes = allow_writes is True
         self.opener = opener or build_opener(
             ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
 
     def execute(self, op: str, cid: str | None = None) -> dict:
-        if op not in QUERIES or (op != 'list' and (
+        if (op not in QUERIES or (op in ('start', 'stop') and not self.allow_writes) or (op != 'list' and (
                 not isinstance(cid, str) or not FULL_ID.fullmatch(cid))):
             raise Denied('Only fixed Docker GraphQL operations supported')
         payload = json.dumps({'query': QUERIES[op], 'variables':
