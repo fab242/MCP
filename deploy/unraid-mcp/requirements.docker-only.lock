@@ -1,0 +1,3 @@
+# INTENTIONALLY EMPTY: reviewed SDK v2, ASGI, crypto and transitively pinned
+# hashes are missing. The Dockerfile refuses to build until independently
+# verified wheel-only hashes and an OCI-pinned Python base are provided.
