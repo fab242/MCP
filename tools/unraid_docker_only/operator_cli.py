@@ -53,10 +53,12 @@ def issue(*, signing_key: Path, output_dir: Path, allowlist: Path,
         raise Denied('Signed envelope too large')
     directory_fd = os.open(output_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     fd = None
+    created = False
     filename = request_id + '.json'
     try:
         fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=directory_fd)
+        created = True
         os.write(fd, signed)
         os.fsync(fd)
         os.close(fd)
@@ -65,10 +67,11 @@ def issue(*, signing_key: Path, output_dir: Path, allowlist: Path,
     except Exception:
         if fd is not None:
             os.close(fd)
-        try:
-            os.unlink(filename, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
+        if created:
+            try:
+                os.unlink(filename, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
         raise
     finally:
         os.close(directory_fd)
