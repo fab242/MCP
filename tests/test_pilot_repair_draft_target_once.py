@@ -7,6 +7,7 @@ from unittest.mock import patch
 from tools import pilot_repair_draft_target_once as repair
 
 ROOT = Path(__file__).resolve().parents[1]
+MAIN_SHA = "b" * 40  # Main advances after the immutable v0.0.1 pilot tag
 WORKFLOW = ROOT / ".github/workflows/repair-private-draft-target-once.yml"
 
 
@@ -25,7 +26,7 @@ def tag():
 
 
 def head():
-    return {"object": {"type": "commit", "sha": repair.COMMIT}}
+    return {"object": {"type": "commit", "sha": MAIN_SHA}}
 
 
 class DraftTargetRepairTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class DraftTargetRepairTests(unittest.TestCase):
             "GITHUB_REPOSITORY": repair.REPO,
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_SHA": MAIN_SHA,
         })
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -83,7 +85,7 @@ class DraftTargetRepairTests(unittest.TestCase):
         for ref, branch in [
             ({"ref": "refs/tags/v0.0.1",
               "object": {"type": "tag", "sha": repair.COMMIT}}, head()),
-            (tag(), {"object": {"type": "commit", "sha": "b" * 40}}),
+            (tag(), {"object": {"type": "commit", "sha": "c" * 40}}),
         ]:
             with patch.object(repair, "api", side_effect=[
                 release(), ref, branch
@@ -92,6 +94,31 @@ class DraftTargetRepairTests(unittest.TestCase):
             self.assertFalse(any(
                 c.kwargs.get("method") == "PATCH" for c in mock.call_args_list
             ))
+
+    def test_main_advanced_since_tag_still_requires_matching_dispatch_sha(self):
+        self.assertNotEqual(MAIN_SHA, repair.COMMIT)
+        calls = self.run_api()
+        self.assertEqual(1, sum(c.kwargs.get("method") == "PATCH" for c in calls))
+
+    def test_missing_or_incorrect_dispatch_sha_rejected_before_patch(self):
+        for value in ("", repair.COMMIT, "c" * 40):
+            with self.subTest(sha=value), patch.dict(os.environ, {"GITHUB_SHA": value}):
+                with patch.object(repair, "api", side_effect=[
+                    release(), tag(), head()
+                ]) as mock, self.assertRaises(repair.RepairRejected):
+                    repair.run()
+                self.assertFalse(any(c.kwargs.get("method") == "PATCH"
+                                     for c in mock.call_args_list))
+
+    def test_wrong_tag_sha_rejected_before_patch(self):
+        bad = {"ref": "refs/tags/v0.0.1",
+               "object": {"type": "commit", "sha": MAIN_SHA}}
+        with patch.object(repair, "api", side_effect=[
+            release(), bad, head()
+        ]) as mock, self.assertRaises(repair.RepairRejected):
+            repair.run()
+        self.assertFalse(any(c.kwargs.get("method") == "PATCH"
+                             for c in mock.call_args_list))
 
     def test_wrong_runtime_context_never_calls_api(self):
         with patch.dict(os.environ, {"GITHUB_REF": "refs/tags/v0.0.1"}):

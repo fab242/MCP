@@ -72,8 +72,8 @@ def run() -> None:
             or tag["object"].get("sha") != COMMIT
             or not isinstance(head.get("object"), dict)
             or head["object"].get("type") != "commit"
-            or head["object"].get("sha") != COMMIT):
-        raise RepairRejected("Live protected tag or main commit does not match approved SHA")
+            or head["object"].get("sha") != os.environ.get("GITHUB_SHA")):
+        raise RepairRejected("Protected tag or dispatched main commit does not match live GitHub")
 
     target = release.get("target_commitish")
     if target == COMMIT:
