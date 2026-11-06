@@ -49,7 +49,7 @@ def build_application():
         enable_dns_rebinding_protection=True,
         allowed_hosts=['docker-only-mcp', 'docker-only-mcp:3000'],
         allowed_origins=[])
-    child = mcp.streamable_http_app(streamable_http_path='/',
+    child = mcp.streamable_http_app(streamable_http_path='/mcp',
         stateless_http=True, json_response=True, max_request_body_size=65536,
         transport_security=security, host='0.0.0.0')
 
@@ -58,7 +58,7 @@ def build_application():
         async with mcp.session_manager.run():
             yield
 
-    host = Starlette(routes=[Mount('/mcp', app=child)], lifespan=lifespan)
+    host = Starlette(routes=[Mount('/', app=child)], lifespan=lifespan)
     token = ('Bearer ' + bearer).encode()
 
     class BearerASGI:
