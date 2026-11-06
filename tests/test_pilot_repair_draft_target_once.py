@@ -43,7 +43,7 @@ class DraftTargetRepairTests(unittest.TestCase):
         after = release(repair.COMMIT) if after is None else after
         responses = [before, tag() if ref is None else ref,
                      head() if branch is None else branch,
-                     after, tag() if ref is None else ref]
+                     after, after, tag() if ref is None else ref]
         with patch.object(repair, "api", side_effect=responses) as mock:
             repair.run()
             return mock.call_args_list
