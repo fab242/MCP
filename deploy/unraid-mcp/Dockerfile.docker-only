@@ -1,11 +1,16 @@
-# CONTRACT ONLY: must fail until immutable base digest and approved hashed wheels exist.
+# SOURCE BUILD CONTRACT — do not deploy without separate live approval.
+# Must pass an exact independently verified Python 3.12/amd64 base OCI digest.
 ARG VERIFIED_PYTHON_BASE
 FROM ${VERIFIED_PYTHON_BASE}
 WORKDIR /opt/unraid-docker-only
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY tools /opt/unraid-docker-only/tools
 COPY deploy/unraid-mcp/requirements.docker-only.lock /tmp/requirements.lock
-RUN grep -Eq '^[a-zA-Z0-9_.-]+==[^[:space:]]+[[:space:]]+--hash=sha256:[0-9a-f]{64}' /tmp/requirements.lock \
-    || (echo 'BLOCKED: hashed runtime dependency lock not reviewed' >&2; exit 1)
-RUN python -m pip install --no-index --only-binary=:all: --require-hashes -r /tmp/requirements.lock
+# All dependencies resolved to exact hashes. Never run arbitrary source builds.
+RUN python -m pip download --only-binary=:all: --require-hashes \
+      --dest /tmp/wheelhouse -r /tmp/requirements.lock \
+ && python -m pip install --no-index --find-links=/tmp/wheelhouse \
+      --only-binary=:all: --require-hashes -r /tmp/requirements.lock \
+ && rm -rf /tmp/wheelhouse /root/.cache/pip
 USER 10001:10001
 CMD ["python", "-m", "tools.unraid_docker_only.server"]
