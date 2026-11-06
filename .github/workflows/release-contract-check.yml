@@ -45,28 +45,34 @@ jobs:
       - name: Compile validator and tests
         run: .venv/bin/python -m compileall -q bridge tools tests
 
-  sdk2_lock_discovery:
-    # PR-only read-only wheel hash discovery. No install, image, release or push.
+  sdk2_runtime:
+    # PR-only isolated SDK protocol tests from exact SHA256 wheels.
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
-      - name: Download binary wheels for proposed SDK-v2 runtime
+      - name: Checkout without saved credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Fetch exact reviewed SDK-v2 wheels
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip download --only-binary=:all: --dest /tmp/mcp-sdk2-wheels \
-            'mcp==2.0.0' 'uvicorn==0.38.0' 'cryptography==50.0.2'
-      - name: Print verifiable Python 3.12 x86_64 wheel hashes
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest /tmp/mcp-sdk2-wheelhouse \
+            -r deploy/unraid-mcp/requirements.docker-only.lock
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock deploy/unraid-mcp/requirements.docker-only.lock \
+            --wheelhouse /tmp/mcp-sdk2-wheelhouse
+      - name: Install verified runtime wheels offline
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from hashlib import sha256
-          print("BEGIN_SDK2_WHEEL_LOCK")
-          for path in sorted(Path("/tmp/mcp-sdk2-wheels").glob("*.whl")):
-              bits = path.name.split("-")
-              print(f"{bits[0].replace('_','-')}=={bits[1]} --hash=sha256:{sha256(path.read_bytes()).hexdigest()} # {path.name}")
-          print("END_SDK2_WHEEL_LOCK")
-          PY
+          set -euo pipefail
+          python3 -m venv .venv-sdk2
+          .venv-sdk2/bin/python -m pip install --no-index \
+            --find-links=/tmp/mcp-sdk2-wheelhouse --only-binary=:all: \
+            --require-hashes -r deploy/unraid-mcp/requirements.docker-only.lock
+      - name: Actual MCP SDK v2 and ASGI HTTP protocol integration
+        run: .venv-sdk2/bin/python -m unittest discover -s tests -p 'test_unraid_mcp_v2_protocol.py' -v
