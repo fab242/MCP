@@ -1,0 +1,193 @@
+# Separate privilege boundary: this file is NEVER triggered by PR, push, tag, merge or schedule.
+# Its presence in main does not approve a run or authorize public visibility.
+# FAIL CLOSED: Both GHCR packages must ALREADY exist and be PRIVATE before either push.
+name: Manually approved private GHCR Docker-only publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Exact, separately approved immutable MCP source commit"
+        required: true
+        type: string
+      confirmation:
+        description: "Typed confirmation after distinct GHCR publication approval"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: mcp-private-ghcr-docker-only
+  cancel-in-progress: false
+
+jobs:
+  private_package_preflight:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.source_sha == '8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb' &&
+      inputs.confirmation == 'AUTHORIZE_PRIVATE_GHCR_BOTH_IMAGES_8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Verify both pre-provisioned packages are PRIVATE before any build or push
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for package in unraid-docker-only-mcp unraid-docker-authority; do
+            response="$(gh api -H 'Accept: application/vnd.github+json' \
+              "/users/fab242/packages/container/${package}")"
+            visibility="$(jq -er '.visibility' <<< "${response}")"
+            test "${visibility}" = private || {
+              echo "::error::GHCR package is not verifiably PRIVATE: ${package}"
+              exit 1
+            }
+            echo "Confirmed existing PRIVATE package: ${package}"
+          done
+          echo "No write credential used in read-only preflight."
+
+  ghcr_publish:
+    needs: private_package_preflight
+    # No job runs during pull_request or main push.
+    if: needs.private_package_preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      MCP_IMAGE: ghcr.io/fab242/unraid-docker-only-mcp
+      AUTHORITY_IMAGE: ghcr.io/fab242/unraid-docker-authority
+    steps:
+      - name: Checkout signed-off workflow/build recipe from protected main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          path: recipe
+      - name: Checkout exact reviewed MCP runtime SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb
+          persist-credentials: false
+          path: source
+      - name: Verify immutable runtime, fixed build recipe and base digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = '8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb'
+          test -z "$(git -C source status --porcelain)"
+          test "$(git -C recipe rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git -C recipe status --porcelain)"
+          test -f recipe/deploy/unraid-mcp/Dockerfile.ci-images
+          test -f source/deploy/unraid-mcp/requirements.docker-only.lock
+          # Avoid silently changing the source-date provenance.
+          echo "SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)" >> "${GITHUB_ENV}"
+      - name: Verify package visibility again before acquiring registry credentials
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for package in unraid-docker-only-mcp unraid-docker-authority; do
+            test "$(gh api "/users/fab242/packages/container/${package}" --jq .visibility)" = private
+          done
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Authenticate only this publish job to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish Docker-only MCP with SBOM and provenance
+        id: mcp
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./source
+          file: ./recipe/deploy/unraid-mcp/Dockerfile.ci-images
+          target: docker-only-mcp
+          platforms: linux/amd64
+          push: true
+          pull: true
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            VERIFIED_PYTHON_BASE=python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/fab242/MCP
+            org.opencontainers.image.revision=8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb
+            org.opencontainers.image.title=unraid-docker-only-mcp
+          tags: |
+            ghcr.io/fab242/unraid-docker-only-mcp:sha-8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb
+      - name: Build and publish isolated Authority with SBOM and provenance
+        id: authority
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./source
+          file: ./recipe/deploy/unraid-mcp/Dockerfile.ci-images
+          target: docker-authority
+          platforms: linux/amd64
+          push: true
+          pull: true
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            VERIFIED_PYTHON_BASE=python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/fab242/MCP
+            org.opencontainers.image.revision=8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb
+            org.opencontainers.image.title=unraid-docker-authority
+          tags: |
+            ghcr.io/fab242/unraid-docker-authority:sha-8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb
+      - name: Verify post-push PRIVATE visibility and remote OCI manifest digest/attestations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MCP_DIGEST: ${{ steps.mcp.outputs.digest }}
+          AUTH_DIGEST: ${{ steps.authority.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for target in mcp authority; do
+            if [ "${target}" = mcp ]; then
+              image="${MCP_IMAGE}"
+              digest="${MCP_DIGEST}"
+              package="unraid-docker-only-mcp"
+            else
+              image="${AUTHORITY_IMAGE}"
+              digest="${AUTH_DIGEST}"
+              package="unraid-docker-authority"
+            fi
+            test "$(gh api "/users/fab242/packages/container/${package}" --jq .visibility)" = private || {
+              echo "::error::Package not private after push: ${package}"
+              exit 1
+            }
+            [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+              echo "::error::Missing immutable registry digest"
+              exit 1
+            }
+            docker buildx imagetools inspect --raw "${image}@${digest}" > /tmp/published-index.json
+            python3 - "${image}" "${digest}" <<'PY'
+          import json, sys
+          image, digest = sys.argv[1:]
+          with open('/tmp/published-index.json', encoding='utf-8') as f:
+              index = json.load(f)
+          descriptors = index.get('manifests', [])
+          platforms = [m.get('platform', {}) for m in descriptors]
+          assert sum(p.get('os') == 'linux' and p.get('architecture') == 'amd64'
+                     for p in platforms) == 1, 'Missing exact linux/amd64 image manifest'
+          assert any(m.get('annotations', {}).get('vnd.docker.reference.type') ==
+                     'attestation-manifest' for m in descriptors), 'Missing attached build attestations'
+          print(f'VERIFIED_PRIVATE_GHCR_IMAGE={image}@{digest}')
+          PY
+          done
+          echo "Both packages remained PRIVATE; no public image release or tag was created."
