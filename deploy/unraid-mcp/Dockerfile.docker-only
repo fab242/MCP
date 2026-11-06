@@ -4,7 +4,7 @@ ARG VERIFIED_PYTHON_BASE
 FROM ${VERIFIED_PYTHON_BASE}
 WORKDIR /opt/unraid-docker-only
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-COPY tools /opt/unraid-docker-only/tools
+COPY tools/unraid_docker_only /opt/unraid-docker-only/tools/unraid_docker_only
 COPY deploy/unraid-mcp/requirements.docker-only.lock /tmp/requirements.lock
 # All dependencies resolved to exact hashes. Never run arbitrary source builds.
 RUN python -m pip download --only-binary=:all: --require-hashes \
