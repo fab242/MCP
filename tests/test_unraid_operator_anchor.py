@@ -15,6 +15,8 @@ from http.server import HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+from tools.unraid_docker_only.operator_cli import issue as issue_operator_permit
 
 from tools.unraid_docker_only.core import Denied
 from tools.unraid_docker_only.operator import sign_permit
@@ -48,6 +50,41 @@ class OfflineOperatorAndAnchorTests(unittest.TestCase):
         path.write_bytes(body)
         os.chmod(path, 0o600)
         return path, body
+
+    def test_operator_issuer_uses_existing_key_and_never_overwrites_permit(self):
+        keyfile = self.root / 'operator-private.pem'
+        keyfile.write_bytes(self.signer.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption()))
+        os.chmod(keyfile, 0o600)
+        allowlist = self.root / 'allowlist.json'
+        allowlist.write_text(json.dumps({'containers': {'sandbox': CID}}))
+        generated = issue_operator_permit(
+            signing_key=keyfile, output_dir=self.inbox, allowlist=allowlist,
+            authority_id='authorized-site', request_id=RID, name='sandbox',
+            action='start', now=100)
+        self.assertEqual(stat.S_IMODE(generated.stat().st_mode), 0o600)
+        original = generated.read_bytes()
+        self.assertEqual(OperatorInbox(self.inbox).get_signed_permit(RID), original)
+        with self.assertRaises(FileExistsError):
+            issue_operator_permit(
+                signing_key=keyfile, output_dir=self.inbox, allowlist=allowlist,
+                authority_id='authorized-site', request_id=RID, name='sandbox',
+                action='start', now=100)
+        self.assertEqual(generated.read_bytes(), original)
+
+    def test_operator_issuer_denies_loose_key_permissions(self):
+        keyfile = self.root / 'unprotected-key.pem'
+        keyfile.write_bytes(self.signer.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption()))
+        os.chmod(keyfile, 0o644)
+        allowlist = self.root / 'allowlist.json'
+        allowlist.write_text(json.dumps({'containers': {'sandbox': CID}}))
+        with self.assertRaises(Denied):
+            issue_operator_permit(signing_key=keyfile, output_dir=self.inbox,
+                allowlist=allowlist, authority_id='authorized-site',
+                request_id=RID, name='sandbox', action='start', now=100)
 
     def test_operator_inbox_returns_exact_signed_envelope(self):
         path, body = self.write_permit()
