@@ -93,6 +93,8 @@ def verify(archive: Path, target: str, source: str) -> str:
                 and cfg.get("config", {}).get("User") == USERS[target]
             ]
             if len(valid) != 1:
+                summary = [{"os": c.get("os"), "architecture": c.get("architecture"), "cmd": c.get("config", {}).get("Cmd"), "user": c.get("config", {}).get("User"), "descriptor_platform": d.get("platform")} for d, c in images]
+                print("OCI_CONFIG_SUMMARY=" + json.dumps(summary, sort_keys=True))
                 raise OCIError("Exactly one linux/amd64 image with correct command/user required")
             if not any("spdx.dev" in x for x in attestation_types):
                 raise OCIError("Signed-off SBOM attestation missing")
