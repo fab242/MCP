@@ -41,6 +41,7 @@ services:
     mem_limit: 256m
     tmpfs: [/tmp:rw,noexec,nosuid,size=16m]
     networks: [authority_link, unraid_write_egress]
+    command: ["python", "-m", "tools.unraid_docker_only.authority"]
     volumes:
       - type: bind
         source: ${PRIVATE_ALLOWLIST_FILE:?Reviewed private allowlist JSON path}
@@ -55,7 +56,7 @@ services:
         target: /config/operator-public.pem
         read_only: true
     environment:
-      AUTHORITY_ENABLE_WRITES: ${AUTHORITY_ENABLE_WRITES:-disabled}
+      AUTHORITY_ENABLE_WRITES: "disabled" # Hard lock until a separately approved deployment patch
       AUTHORITY_ID: ${AUTHORITY_ID:?Distinct external anchor identity}
       AUTHORITY_ALLOWLIST: /config/allowlist.json
       AUTHORITY_APPROVAL_INBOX: /operator-inbox
