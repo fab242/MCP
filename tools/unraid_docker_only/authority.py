@@ -66,3 +66,46 @@ def make_handler(authority: AuthorizedWriter, internal_token: bytes, operator_ch
                 return self.reply(403)
 
     return Handler
+
+
+def main():
+    """Start only when every externally authorized prerequisite exists.
+
+    This is NOT a key-registration or installer command. The external
+    consume service must guarantee globally atomic, durable uniqueness and
+    must be administered outside the Unraid restore/security domain.
+    """
+    import os
+    from http.server import HTTPServer
+    from pathlib import Path
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from .core import load_targets
+    from .transport import GraphQL
+    from .operator_channel import OperatorInbox
+    from .remote_anchor import RemoteConsumeAnchor
+
+    if os.environ.get('AUTHORITY_ENABLE_WRITES') != 'yes-after-separate-live-approval':
+        raise Denied('Authority writes blocked until distinct operational approval')
+    public_key = serialization.load_pem_public_key(
+        Path(os.environ['AUTHORITY_PUBLIC_KEY']).read_bytes())
+    if not isinstance(public_key, Ed25519PublicKey):
+        raise Denied('Operator verification key must be Ed25519')
+    token = os.environ['AUTHORITY_INTERNAL_TOKEN'].encode()
+    executor = AuthorizedWriter(
+        authority_id=os.environ['AUTHORITY_ID'],
+        targets=load_targets(Path(os.environ['AUTHORITY_ALLOWLIST'])),
+        public_key=public_key,
+        anchor=RemoteConsumeAnchor(
+            os.environ['ANCHOR_URL'], os.environ['ANCHOR_TOKEN'],
+            ca_file=os.environ.get('ANCHOR_CA_FILE') or None),
+        graphql=GraphQL(
+            os.environ['UNRAID_URL'], os.environ['UNRAID_WRITE_API_KEY']))
+    inbox = OperatorInbox(Path(os.environ['AUTHORITY_APPROVAL_INBOX']))
+    server = HTTPServer(('0.0.0.0', 3900), make_handler(executor, token, inbox))
+    server.timeout = 3
+    server.serve_forever(poll_interval=0.5)
+
+
+if __name__ == '__main__':
+    main()
