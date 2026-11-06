@@ -1,4 +1,6 @@
 # PROPOSAL ONLY. Do not deploy without separate live approval.
+# DOCKER WRITES ARE BLOCKED. Upstream has no Docker-only mutation allowlist.
+# Do not set UNRAID_ALLOW_MUTATIONS=true without a separate server-side tool gateway and reviewed PR.
 # All required values reside in a separately secured, untracked .env.
 # Both images MUST be pinned to a reviewed sha256 digest before any deployment.
 name: unraid-chatgpt-mcp
@@ -22,7 +24,7 @@ services:
       UNRAID_API_KEY: ${UNRAID_API_KEY:?Set dedicated least-privileged Unraid key}
       UNRAID_CA_CERT_PATH: ${UNRAID_CA_CERT_PATH:-}
       UNRAID_TLS_SKIP_VERIFY: "false"
-      UNRAID_ALLOW_MUTATIONS: "true"
+      UNRAID_ALLOW_MUTATIONS: "false" # Hard lock: upstream exposes array, VM, parity and notification writes too
       UNRAID_ALLOW_DESTRUCTIVE_MUTATIONS: "false"
       MCP_ALLOW_FILE_WRITES: "false"
       MCP_TRANSPORT: http
