@@ -32,13 +32,14 @@ class UnraidMcpDeploymentTests(unittest.TestCase):
         self.assertIn("MCP_SERVER_URL: http://unraid-mcp:3000/mcp", COMPOSE)
 
     def test_strict_default_write_boundaries(self):
-        self.assertIn('UNRAID_ALLOW_MUTATIONS: "true"', COMPOSE)
+        self.assertIn('UNRAID_ALLOW_MUTATIONS: "false"', COMPOSE)
         self.assertIn('UNRAID_ALLOW_DESTRUCTIVE_MUTATIONS: "false"', COMPOSE)
         self.assertIn('MCP_ALLOW_FILE_WRITES: "false"', COMPOSE)
         self.assertIn('UNRAID_TLS_SKIP_VERIFY: "false"', COMPOSE)
         self.assertNotIn("MCP_WRITABLE_FILE_ROOTS:", COMPOSE)
         self.assertNotIn("MCP_FILE_ROOTS:", COMPOSE)
         self.assertIn("MCP_ALLOWED_HOSTS: unraid-mcp", COMPOSE)
+        self.assertIn("DOCKER WRITES ARE BLOCKED", COMPOSE)
 
     def test_credentials_fail_closed_and_separated(self):
         for var in ("UNRAID_URL", "UNRAID_API_KEY", "MCP_AUTH_TOKEN",
