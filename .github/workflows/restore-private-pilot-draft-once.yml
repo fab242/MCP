@@ -1,0 +1,37 @@
+# Manual-only recovery. Never runs on push, PR, tag, release, or schedule.
+name: Restore existing MCP v0.0.1 pilot release to draft (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type RESTORE_DRAFT_436177288 only after explicit live approval"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: restore-mcp-pilot-draft-436177288
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'RESTORE_DRAFT_436177288'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout reviewed code without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify live release and restore only draft flag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.pilot_restore_draft_once
