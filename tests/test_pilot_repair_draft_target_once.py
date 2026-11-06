@@ -113,7 +113,7 @@ class DraftTargetRepairTests(unittest.TestCase):
 
     def test_manual_workflow_has_no_auto_triggers(self):
         text = WORKFLOW.read_text()
-        self.assertIn("on:\\n  workflow_dispatch:", text)
+        self.assertIn("on:\n  workflow_dispatch:", text)
         for trigger in ("push:", "pull_request:", "release:", "schedule:"):
             self.assertNotIn(trigger, text)
         self.assertIn("inputs.confirmation == 'REPAIR_DRAFT_436177288'", text)
