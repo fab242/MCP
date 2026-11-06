@@ -64,10 +64,25 @@ def verify(archive: Path, target: str, source: str) -> str:
 
             images = []
             attestation_types = set()
-            for descriptor in manifests:
-                manifest = parse_json(blob(descriptor), "manifest")
-                config = manifest.get("config", {})
-                layers = manifest.get("layers", [])
+            visited = set()
+
+            def walk(descriptor: dict, depth: int = 0) -> None:
+                if depth > 4:
+                    raise OCIError("OCI index nesting too deep")
+                digest = descriptor.get("digest", "")
+                if digest in visited:
+                    raise OCIError("Repeated/cyclic OCI descriptor")
+                visited.add(digest)
+                document = parse_json(blob(descriptor), "manifest or nested index")
+                if isinstance(document.get("manifests"), list):
+                    entries = document["manifests"]
+                    if not entries:
+                        raise OCIError("Nested index has no manifests")
+                    for entry in entries:
+                        walk(entry, depth + 1)
+                    return
+                config = document.get("config", {})
+                layers = document.get("layers", [])
                 if not isinstance(layers, list):
                     raise OCIError("Missing manifest layers")
                 for layer in layers:
@@ -84,6 +99,9 @@ def verify(archive: Path, target: str, source: str) -> str:
                         "application/vnd.docker.container.image.v1+json"):
                     parsed = parse_json(blob(config), "image config")
                     images.append((descriptor, parsed))
+
+            for descriptor in manifests:
+                walk(descriptor)
 
             valid = [
                 (desc, cfg) for desc, cfg in images
