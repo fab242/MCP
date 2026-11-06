@@ -35,9 +35,12 @@ class GraphQL:
             ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
 
     def execute(self, op: str, cid: str | None = None) -> dict:
-        if (op not in QUERIES or (op in ('start', 'stop') and not self.allow_writes) or (op != 'list' and (
-                not isinstance(cid, str) or not FULL_ID.fullmatch(cid))):
+        if op not in QUERIES:
             raise Denied('Only fixed Docker GraphQL operations supported')
+        if op in ('start', 'stop') and not self.allow_writes:
+            raise Denied('Reader credentials cannot invoke Docker mutations')
+        if op != 'list' and (not isinstance(cid, str) or not FULL_ID.fullmatch(cid)):
+            raise Denied('Full Docker ID required')
         payload = json.dumps({'query': QUERIES[op], 'variables':
             {} if op == 'list' else {'id': cid}}).encode()
         req = Request(self.endpoint, data=payload, method='POST',
