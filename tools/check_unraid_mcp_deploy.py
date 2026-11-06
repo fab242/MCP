@@ -46,6 +46,8 @@ def parse_private_env(text: str) -> dict[str, str]:
         # guarantees the checked value is the one Docker Compose sees.
         if value.startswith(("'", '"')) or "$" in value or " #" in value:
             raise PreflightError("Ambiguous .env value")
+        if chr(92) in value:
+            raise PreflightError("Ambiguous .env escape")
         values[key] = value
     return values
 
