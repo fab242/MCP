@@ -1,0 +1,22 @@
+# PR-only image build recipe; source is checked out separately at immutable main SHA.
+# Independent build file is not a production image release policy.
+ARG VERIFIED_PYTHON_BASE
+FROM ${VERIFIED_PYTHON_BASE} AS runtime
+WORKDIR /opt/unraid-docker-only
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY tools/unraid_docker_only /opt/unraid-docker-only/tools/unraid_docker_only
+COPY deploy/unraid-mcp/requirements.docker-only.lock /tmp/requirements.lock
+RUN python -m pip download --only-binary=:all: --require-hashes \
+      --dest /tmp/wheelhouse -r /tmp/requirements.lock \
+ && python -m pip install --no-index --find-links=/tmp/wheelhouse \
+      --only-binary=:all: --require-hashes -r /tmp/requirements.lock \
+ && python -m compileall -q /opt/unraid-docker-only/tools/unraid_docker_only \
+ && rm -rf /tmp/wheelhouse /root/.cache/pip
+
+FROM runtime AS docker-only-mcp
+USER 10001:10001
+CMD ["python", "-m", "tools.unraid_docker_only.server"]
+
+FROM runtime AS docker-authority
+USER 10002:10002
+CMD ["python", "-m", "tools.unraid_docker_only.authority"]
