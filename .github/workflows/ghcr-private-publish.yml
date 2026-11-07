@@ -1,6 +1,7 @@
 # Separate privilege boundary: this file is NEVER triggered by PR, push, tag, merge or schedule.
 # Its presence in main does not approve a run or authorize public visibility.
-# FAIL CLOSED: Both GHCR packages must ALREADY exist and be PRIVATE before either push.
+# FAIL CLOSED: one-time bootstrap requires BOTH packages absent; later updates require BOTH PRIVATE.
+# A separate, scoped operator approval is required for each manual workflow dispatch.
 name: Manually approved private GHCR Docker-only publish
 
 on:
@@ -10,8 +11,15 @@ on:
         description: "Exact, separately approved immutable MCP source commit"
         required: true
         type: string
+      mode:
+        description: "bootstrap ONLY for both absent packages; publish ONLY for both existing private packages"
+        required: true
+        type: choice
+        options:
+          - bootstrap
+          - publish
       confirmation:
-        description: "Typed confirmation after distinct GHCR publication approval"
+        description: "Typed confirmation after separate, mode-specific GHCR publication approval"
         required: true
         type: string
 
@@ -28,30 +36,26 @@ jobs:
       github.repository == 'fab242/MCP' &&
       github.ref == 'refs/heads/main' &&
       inputs.source_sha == '8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb' &&
-      inputs.confirmation == 'AUTHORIZE_PRIVATE_GHCR_BOTH_IMAGES_8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb'
+      ((inputs.mode == 'bootstrap' && inputs.confirmation == 'AUTHORIZE_FIRST_PRIVATE_GHCR_BOTH_IMAGES_8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb') ||
+       (inputs.mode == 'publish' && inputs.confirmation == 'AUTHORIZE_PRIVATE_GHCR_BOTH_IMAGES_8f9ac5b749a48cd0c2f4324b8da55adb2c2f69bb'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       packages: read
     steps:
-      - name: Verify both pre-provisioned packages are PRIVATE before any build or push
+      - name: Checkout reviewed package-gate verifier (read-only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require exactly both absent for bootstrap OR both PRIVATE for publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          for package in unraid-docker-only-mcp unraid-docker-authority; do
-            response="$(gh api -H 'Accept: application/vnd.github+json' \
-              "/users/fab242/packages/container/${package}")"
-            visibility="$(jq -er '.visibility' <<< "${response}")"
-            test "${visibility}" = private || {
-              echo "::error::GHCR package is not verifiably PRIVATE: ${package}"
-              exit 1
-            }
-            echo "Confirmed existing PRIVATE package: ${package}"
-          done
-          echo "No write credential used in read-only preflight."
+          python3 -m tools.check_ghcr_packages --mode "${MODE}" --stage before
 
   ghcr_publish:
     needs: private_package_preflight
@@ -90,15 +94,14 @@ jobs:
           test -f source/deploy/unraid-mcp/requirements.docker-only.lock
           # Avoid silently changing the source-date provenance.
           echo "SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)" >> "${GITHUB_ENV}"
-      - name: Verify package visibility again before acquiring registry credentials
+      - name: Repeat exact two-package private/absent gate before registry login
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          for package in unraid-docker-only-mcp unraid-docker-authority; do
-            test "$(gh api "/users/fab242/packages/container/${package}" --jq .visibility)" = private
-          done
+          PYTHONPATH=recipe python3 -m tools.check_ghcr_packages --mode "${MODE}" --stage before
       - name: Setup Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Authenticate only this publish job to GHCR
@@ -157,6 +160,7 @@ jobs:
           AUTH_DIGEST: ${{ steps.authority.outputs.digest }}
         run: |
           set -euo pipefail
+          PYTHONPATH=recipe python3 -m tools.check_ghcr_packages --mode "${{ inputs.mode }}" --stage after
           for target in mcp authority; do
             if [ "${target}" = mcp ]; then
               image="${MCP_IMAGE}"
@@ -167,10 +171,6 @@ jobs:
               digest="${AUTH_DIGEST}"
               package="unraid-docker-authority"
             fi
-            test "$(gh api "/users/fab242/packages/container/${package}" --jq .visibility)" = private || {
-              echo "::error::Package not private after push: ${package}"
-              exit 1
-            }
             [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
               echo "::error::Missing immutable registry digest"
               exit 1
