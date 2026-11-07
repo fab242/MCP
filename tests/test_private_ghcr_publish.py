@@ -44,17 +44,22 @@ class PrivateGHCRContract(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", self.text)
         self.assertIn("inputs.source_sha == '" + SOURCE + "'", self.text)
         self.assertIn("AUTHORIZE_PRIVATE_GHCR_BOTH_IMAGES_" + SOURCE, self.text)
+        self.assertIn("AUTHORIZE_FIRST_PRIVATE_GHCR_BOTH_IMAGES_" + SOURCE, self.text)
+        self.assertIn("inputs.mode == 'bootstrap'", self.text)
+        self.assertIn("inputs.mode == 'publish'", self.text)
         self.assertIn("test \"$(git -C source rev-parse HEAD)\" = '" + SOURCE + "'", self.text)
 
     def test_preflight_checks_both_private_packages_before_any_login(self):
         preflight = self.text[self.text.index("  private_package_preflight:"):
                               self.text.index("  ghcr_publish:")]
-        self.assertIn("unraid-docker-only-mcp unraid-docker-authority", preflight)
-        self.assertIn("test", preflight)
-        self.assertIn("private", preflight)
-        self.assertIn("/users/fab242/packages/container/", preflight)
-        self.assertLess(self.text.index("visibility="), self.text.index("docker/login-action"))
-        self.assertIn("test \"$(gh api", self.text)
+        self.assertIn("python3 -m tools.check_ghcr_packages", preflight)
+        helper = (ROOT / "tools/check_ghcr_packages.py").read_text(encoding="utf-8")
+        self.assertIn('PACKAGES = ("unraid-docker-only-mcp", "unraid-docker-authority")', helper)
+        self.assertIn("--mode \"${MODE}\" --stage before", preflight)
+        self.assertIn("python3 -m tools.check_ghcr_packages", preflight)
+        self.assertIn("PYTHONPATH=recipe python3 -m tools.check_ghcr_packages", self.text)
+        self.assertIn("--stage after", self.text)
+        self.assertLess(self.text.index("private_package_preflight:"), self.text.index("docker/login-action"))
 
     def test_hashed_runtime_and_exact_build_context(self):
         self.assertIn(BASE, self.text)
@@ -75,6 +80,15 @@ class PrivateGHCRContract(unittest.TestCase):
         self.assertIn("docker buildx imagetools inspect --raw", self.text)
         self.assertIn("attestation-manifest", self.text)
         self.assertIn("VERIFIED_PRIVATE_GHCR_IMAGE=", self.text)
+
+    def test_bootstrap_must_be_explicit_and_not_automatic(self):
+        self.assertIn("type: choice", self.text)
+        self.assertIn("          - bootstrap", self.text)
+        self.assertIn("          - publish", self.text)
+        self.assertIn("((inputs.mode == 'bootstrap'", self.text)
+        self.assertIn("inputs.mode == 'publish'", self.text)
+        self.assertNotIn("on:\\n  push:", self.text)
+        self.assertIn("github.ref == 'refs/heads/main'", self.text)
 
     def test_no_untrusted_executable_and_no_unapproved_new_secrets(self):
         self.assertIn("persist-credentials: false", self.text)
