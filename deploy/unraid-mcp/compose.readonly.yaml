@@ -1,0 +1,49 @@
+# Proposal only: a separate live installation and tunnel approval are REQUIRED.
+# UNRAID_READONLY_IMAGE must be a future separately verified private OCI image.
+# No authority, writes, host ports, Docker socket, appdata or host filesystem mounts.
+name: unraid-readonly-inventory-proposal
+
+services:
+  unraid-readonly-mcp:
+    image: ${UNRAID_READONLY_IMAGE:?Separately approved and verified immutable OCI digest required}
+    command: ["python", "-m", "tools.unraid_readonly.server"]
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    networks: [mcp_link, unraid_read_egress]
+    environment:
+      UNRAID_URL: ${UNRAID_URL:?Verified HTTPS /graphql endpoint required}
+      UNRAID_READ_API_KEY: ${UNRAID_READ_API_KEY:?VIEWER or narrower read-only key required}
+      UNRAID_READONLY_MCP_TOKEN: ${UNRAID_READONLY_MCP_TOKEN:?Separate 32+ byte bearer required}
+  tunnel-client:
+    image: ${TUNNEL_CLIENT_IMAGE:?Separately verified immutable tunnel client digest required}
+    init: true
+    read_only: true
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    depends_on: [unraid-readonly-mcp]
+    networks: [mcp_link]
+    environment:
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Restricted runtime key required}
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Separately approved tunnel ID required}
+      MCP_SERVER_URL: http://unraid-readonly-mcp:3000/mcp
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${UNRAID_READONLY_MCP_TOKEN:?Required}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${UNRAID_READONLY_MCP_TOKEN:?Required}"
+
+networks:
+  mcp_link:
+    driver: bridge
+    internal: false
+  unraid_read_egress:
+    driver: bridge
+    internal: false
+
+# WARNING: Docker bridges are not egress ACLs; reviewed host-level policy required.
