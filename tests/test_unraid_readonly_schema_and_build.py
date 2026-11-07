@@ -73,8 +73,10 @@ class ContractTests(unittest.TestCase):
     def test_publish_has_no_automatic_triggers_or_authority(self):
         wf = (ROOT / ".github/workflows/ghcr-readonly-private-publish.yml").read_text()
         self.assertIn("  workflow_dispatch:", wf)
-        for forbidden in ("  pull_request:", "  push:", "  schedule:", "  workflow_run:",
-                          "unraid-docker-authority", "UNRAID_WRITE_API_KEY"):
+        triggers = wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        for forbidden in ("  pull_request:", "  push:", "  schedule:", "  workflow_run:"):
+            self.assertNotIn(forbidden, triggers)
+        for forbidden in ("unraid-docker-authority", "UNRAID_WRITE_API_KEY"):
             self.assertNotIn(forbidden, wf)
         self.assertIn("permissions: {}", wf)
         self.assertIn("packages: write", wf)
