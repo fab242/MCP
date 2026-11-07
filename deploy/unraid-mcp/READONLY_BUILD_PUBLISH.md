@@ -1,0 +1,90 @@
+# Read-only MCP: build and publication safety contract (source only)
+
+Scope: `fab242/MCP`, independent read-only inventory MCP added by merged PR #19.
+This PR **does not build, run, push, deploy or authorize publication**.
+
+## Verified inputs and source limitations
+
+- Reuse the 28 SHA256-hash-pinned Python 3.12/linux/amd64 wheels from
+  `deploy/unraid-mcp/requirements.docker-only.lock`, already downloaded,
+  hash-validated and executed in prior PR SDK2 CI. The read-only runtime
+  uses **the same complete locked set**, not a claim of minimal dependency count.
+- Build base pinned to
+  `python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df`,
+  which was used in the successful manually approved GHCR run 42353171300.
+  This verifies identity and previous use, **not** current vulnerability-free status.
+- The dedicated `Dockerfile.ci-readonly` copies *only* `tools/unraid_readonly`
+  and the frozen lock; never `tools/unraid_docker_only`, Authority, operator
+  approvals, Docker socket, host filesystem or new network helper.
+- `compose.readonly.yaml` continues to have no host ports. It needs a
+  **future** separately published private immutable read-only image digest;
+  no existing Docker-only or Authority image may be substituted.
+
+## Published Unraid schema evidence (not a live host test)
+
+Documentation:
+- https://docs.unraid.net/API/how-to-use-the-api/
+- https://github.com/unraid/api/blob/main/api/generated-schema.graphql
+
+The upstream *current main* generated GraphQL schema confirms
+`Query.vars: Vars!` / `Vars.version: String`,
+`Query.docker: Docker` / `Docker.containers` (id/names/state/status),
+and `Docker.networks` / `DockerNetwork` (id/name/driver/scope).
+The publicly documented quickstart also shows
+`dockerContainers` as a top-level query. **These are distinct versions or
+surface conventions, not proof that an installed host supports every query.**
+The local Unraid build, precise role/permission names and TLS trust remain
+unverified. No GraphQL introspection or live API calls are performed by PR CI.
+
+When a live host differs, the current reader denies the field request.
+There is no broad fallback, arbitrary GraphQL, mutation, docker.sock or
+independent backup status reader.
+`unraid_get_backup_status` always returns `unsupported` until an
+independently reviewed authoritative metadata source exists.
+
+## Required PR-only verification
+
+- `validate`: synthetic/fake GraphQL schema failures, missing/null fields,
+  fail-closed GHCR modes/identity, Compose isolation, locked Dockerfile policy.
+- `sdk2_runtime`: installs existing 28 SHA-256-checked wheels offline, then
+  executes both old Docker-only and **new** real MCP-SDK-v2/ASGI protocol tests.
+  New tests verify initialize, tool discovery, four tool calls, deny unauthorized
+  bearer, deny wrong Host, deny unknown writer tool.
+- Tests do **not** start Docker, contact Unraid, create packages, open a tunnel
+  or prove a private GHCR digest.
+- A separately authorized later build review may use `docker buildx build
+  --push=false` and/or CI-local loading; no build is performed by this PR.
+
+## GHCR publication gate: separate R3 approval required
+
+Only `.github/workflows/ghcr-readonly-private-publish.yml` may publish the
+single new package `ghcr.io/fab242/unraid-readonly-mcp`. It has
+**workflow_dispatch only**; its presence after merging does not authorize
+a run. Never reuse `ghcr-private-publish.yml`: it targets two unrelated
+immutable images.
+
+Before an expressly approved manual run, the operator must separately confirm:
+1. Exact protected `main` source SHA (full 40 hex) and `main` branch.
+   The workflow requires input SHA = workflow commit SHA = checked-out SHA.
+2. `mode=bootstrap` **only** if GHCR package is absent; `publish`
+   **only** if already private. The read-only preflight uses
+   `packages:read` and checks its status before publication.
+3. Exact confirmation phrase
+   `AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_<SHA>` (bootstrap) or
+   `AUTHORIZE_PRIVATE_READONLY_GHCR_<SHA>` (publish), supplied only after
+   an independently informed **R3 private publication authorization**.
+4. The single publisher job gets `packages:write` on an ephemeral
+   GITHUB_TOKEN, rechecks the private/absent state immediately before login,
+   publishes exactly one SHA tag, and checks post-push private visibility,
+   OCI manifest digest, linux/amd64 descriptor and SBOM/provenance
+   attestation-manifest. Never tag `latest` or generate public releases.
+5. Initial GHCR package visibility cannot be verified until first push;
+   bootstrap is not atomic. If post-push PRIVATE verification fails,
+   STOP, investigate; no automatic privacy fix or retry.
+
+The GitHub package API's HTTP 404 cannot always distinguish absent from a
+package hidden by insufficient access; a real R3 approval should independently
+verify the package namespace and token visibility before bootstrap.
+
+No publish, dispatch, user/organization settings, registry access, Unraid, HA,
+OpenAI tunnel, API credential, merge, release or host modification is approved.
