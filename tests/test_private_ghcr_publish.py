@@ -52,7 +52,9 @@ class PrivateGHCRContract(unittest.TestCase):
     def test_preflight_checks_both_private_packages_before_any_login(self):
         preflight = self.text[self.text.index("  private_package_preflight:"):
                               self.text.index("  ghcr_publish:")]
-        self.assertIn("unraid-docker-only-mcp unraid-docker-authority", preflight)
+        self.assertIn("python3 -m tools.check_ghcr_packages", preflight)
+        helper = (ROOT / "tools/check_ghcr_packages.py").read_text(encoding="utf-8")
+        self.assertIn('PACKAGES = ("unraid-docker-only-mcp", "unraid-docker-authority")', helper)
         self.assertIn("--mode \"${MODE}\" --stage before", preflight)
         self.assertIn("python3 -m tools.check_ghcr_packages", preflight)
         self.assertIn("PYTHONPATH=recipe python3 -m tools.check_ghcr_packages", self.text)
