@@ -1,0 +1,151 @@
+# SOURCE ONLY until a DISTINCT R3 private GHCR publication approval.
+# No PR, push, tag, schedule or merge triggers. One isolated package, never Authority.
+name: Manually approved private GHCR read-only inventory publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Exact separately approved main commit SHA containing read-only source"
+        required: true
+        type: string
+      mode:
+        description: "bootstrap when package is absent; publish only when it remains private"
+        required: true
+        type: choice
+        options:
+          - bootstrap
+          - publish
+      confirmation:
+        description: "Separately approved AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_<sha> or AUTHORIZE_PRIVATE_READONLY_GHCR_<sha>"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: mcp-private-ghcr-readonly-inventory
+  cancel-in-progress: false
+
+jobs:
+  private_package_preflight:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fab242/MCP' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.source_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout audited preflight from protected main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Confirm exact manual approval and PRIVATE/absent package state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"
+          python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage before
+
+  ghcr_publish:
+    needs: private_package_preflight
+    if: needs.private_package_preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      IMAGE: ghcr.io/fab242/unraid-readonly-mcp
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      WORKFLOW_SHA: ${{ github.sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Checkout exact reviewed main source without persistent credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+          path: source
+      - name: Verify immutable source and reviewed isolated build recipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${SOURCE_SHA}" = "${WORKFLOW_SHA}"
+          test "$(git -C source rev-parse HEAD)" = "${WORKFLOW_SHA}"
+          test -z "$(git -C source status --porcelain)"
+          test -f source/deploy/unraid-mcp/Dockerfile.ci-readonly
+          test -f source/deploy/unraid-mcp/requirements.docker-only.lock
+          echo "SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)" >> "${GITHUB_ENV}"
+      - name: Repeat private package gate before GHCR login
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=source python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage before
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Authenticate only publish job to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish only isolated read-only MCP with SBOM and provenance
+        id: readonly
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./source
+          file: ./source/deploy/unraid-mcp/Dockerfile.ci-readonly
+          platforms: linux/amd64
+          push: true
+          pull: true
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            VERIFIED_PYTHON_BASE=python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+          labels: |
+            org.opencontainers.image.source=https://github.com/fab242/MCP
+            org.opencontainers.image.revision=${{ inputs.source_sha }}
+            org.opencontainers.image.title=unraid-readonly-mcp
+          tags: |
+            ghcr.io/fab242/unraid-readonly-mcp:sha-${{ inputs.source_sha }}
+      - name: Verify PRIVATE and OCI digest with attached attestations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.readonly.outputs.digest }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=source python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage after
+          [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::Invalid remote immutable OCI digest"
+            exit 1
+          }
+          docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}" > /tmp/readonly-index.json
+          python3 - <<'PY'
+          import json
+          with open('/tmp/readonly-index.json', encoding='utf-8') as handle:
+              index = json.load(handle)
+          manifests = index.get('manifests', [])
+          assert sum(m.get('platform', {}).get('os') == 'linux' and
+                     m.get('platform', {}).get('architecture') == 'amd64'
+                     for m in manifests) == 1, 'Missing exact linux/amd64 manifest'
+          assert any(m.get('annotations', {}).get('vnd.docker.reference.type')
+                     == 'attestation-manifest' for m in manifests), 'Missing attestations'
+          PY
+          echo "VERIFIED_PRIVATE_READONLY_IMAGE=${IMAGE}@${DIGEST}"
+          echo "No public package visibility or automatic deployment was requested."

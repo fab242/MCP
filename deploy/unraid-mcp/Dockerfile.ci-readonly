@@ -1,0 +1,17 @@
+# Separate private read-only MCP build; never copy tools/unraid_docker_only.
+# Base digest verified in the prior authorized private GHCR build 42353171300.
+ARG VERIFIED_PYTHON_BASE
+FROM ${VERIFIED_PYTHON_BASE}
+WORKDIR /opt/unraid-readonly
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY tools/unraid_readonly /opt/unraid-readonly/tools/unraid_readonly
+# Reuse CI-verified full SHA256-pinned SDK2 wheel set; no unpinned resolution.
+COPY deploy/unraid-mcp/requirements.docker-only.lock /tmp/requirements.lock
+RUN python -m pip download --only-binary=:all: --require-hashes \
+      --dest /tmp/wheelhouse -r /tmp/requirements.lock \
+ && python -m pip install --no-index --find-links=/tmp/wheelhouse \
+      --only-binary=:all: --require-hashes -r /tmp/requirements.lock \
+ && python -m compileall -q /opt/unraid-readonly/tools/unraid_readonly \
+ && rm -rf /tmp/wheelhouse /root/.cache/pip
+USER 10001:10001
+CMD ["python", "-m", "tools.unraid_readonly.server"]
