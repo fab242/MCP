@@ -132,6 +132,7 @@ def verify(archive: Path, source: str) -> str:
                                 if (not name.startswith(SAFE_ROOT)
                                         and name not in ("opt/unraid-readonly/tools/",
                                                          "opt/unraid-readonly/tools",
+                                                         "opt/unraid-readonly/tools/unraid_readonly",
                                                          "opt/unraid-readonly/",
                                                          "opt/unraid-readonly")
                                         and name != "tmp/requirements.lock"):
