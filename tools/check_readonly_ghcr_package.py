@@ -9,6 +9,8 @@ import argparse
 import json
 import os
 import re
+import socket
+import ssl
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -45,6 +47,26 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def safe_network_error(reason: object) -> str:
+    """Allowlist exception *types* only; never stringify external details."""
+    if isinstance(reason, socket.gaierror):
+        return "DNS_ERROR"
+    if isinstance(reason, ssl.SSLError):
+        return "TLS_ERROR"
+    if isinstance(reason, TimeoutError):
+        return "TIMEOUT"
+    return "NETWORK_ERROR"
+
+
+def safe_http_error(code: object) -> str:
+    """Fixed labels; never interpolate a server-controlled status or message."""
+    if code in (401, 403, 404, 429):
+        return "HTTP_" + str(code)
+    if isinstance(code, int) and 500 <= code <= 599:
+        return "HTTP_5XX"
+    return "HTTP_OTHER"
+
+
 def status(token: str, opener=None) -> str:
     """Read only; absence is conditional on known private package visibility.
 
@@ -73,9 +95,13 @@ def status(token: str, opener=None) -> str:
                 if response.status != 200:
                     raise GateDenied("Package inventory not readable")
                 raw = response.read(MAX_RESPONSE + 1)
-        except (HTTPError, URLError, OSError, TimeoutError) as exc:
-            # In particular 404 is NEVER synonymous with absence.
-            raise GateDenied("Package inventory denied or unreachable") from None
+        except HTTPError as exc:
+            # Fail closed, including 404; never print response text or headers.
+            raise GateDenied("GHCR_PREFLIGHT_ERROR=" + safe_http_error(exc.code)) from None
+        except URLError as exc:
+            raise GateDenied("GHCR_PREFLIGHT_ERROR=" + safe_network_error(exc.reason)) from None
+        except (OSError, TimeoutError) as exc:
+            raise GateDenied("GHCR_PREFLIGHT_ERROR=" + safe_network_error(exc)) from None
         if len(raw) > MAX_RESPONSE:
             raise GateDenied("Oversized package inventory page")
         try:
