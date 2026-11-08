@@ -120,5 +120,33 @@ Official documentation:
 - https://docs.github.com/en/rest/packages/packages?apiVersion=2022-11-28
 - https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry
 
+## Optional, separate read-only token preflight (source-only, never auto-run)
+
+`.github/workflows/ghcr-readonly-token-preflight.yml` is a DISTINCT
+`workflow_dispatch`-only workflow requiring an exact current `main` SHA.
+It is **not** the publishing workflow and does not contain Docker login, build,
+push, GHCR write permission, upload-artifact, package mutation or deployment.
+Only `contents:read` (checkout) and `packages:read` are explicitly requested
+in its sole job. The GITHUB_TOKEN is used transiently by the existing
+`tools.check_readonly_ghcr_package.status` GET-only inventory function; the
+result is checked with `check("bootstrap", "before", state)`. A pass means
+**both** private known control packages are visible and this token's complete
+accessible listing does not include `unraid-readonly-mcp`. Inventory records
+and token values are not printed.
+
+A failure is expected, safe and informative if the workflow token lacks access
+to either control package, the endpoint rejects its token type, pagination
+cannot complete, or the target already exists. **Do not relax the gate to make
+a failed preflight pass.** Only offline/synthetic PR-CI exercises this new
+workflow's contract. Any manual run needs a **separate authorization**;
+merging this source alone neither runs it nor grants consent to run it.
+
+Limitations: successful read-only access does **not** prove `packages:write`
+for a different job, complete visibility of all private packages, an
+uncontended namespace, or atomic/private first publication. Initial GHCR
+private visibility is verified only after an independently authorized first
+push; a failed post-push check cannot reverse the push. Any first private
+GHCR bootstrap remains a separate, express R3 decision.
+
 No publish, dispatch, user/organization settings, registry access, Unraid, HA,
 OpenAI tunnel, API credential, merge, release or host modification is approved.
