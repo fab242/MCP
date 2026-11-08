@@ -140,5 +140,38 @@ class ReadonlyPackageGateTests(unittest.TestCase):
         self.assertNotIn("unraid-docker-authority:sha-", wf)
 
 
+    def test_manual_token_preflight_is_strictly_read_only(self):
+        wf = (ROOT / ".github/workflows/ghcr-readonly-token-preflight.yml").read_text()
+        self.assertIn("\\non:\\n  workflow_dispatch:", wf)
+        triggers = wf.split("\\non:\\n", 1)[1].split("\\npermissions:", 1)[0]
+        self.assertIn("source_sha:", triggers)
+        for forbidden in ("  push:", "  pull_request:", "  schedule:", "  workflow_run:"):
+            self.assertNotIn(forbidden, triggers)
+        self.assertIn("permissions: {}", wf)
+        self.assertEqual(wf.count("packages: read"), 1)
+        self.assertEqual(wf.count("contents: read"), 1)
+        self.assertNotIn("packages: write", wf)
+        self.assertNotIn("id-token: write", wf)
+        self.assertIn("inputs.source_sha == github.sha", wf)
+        self.assertIn("github.ref == 'refs/heads/main'", wf)
+        self.assertIn("github.repository == 'fab242/MCP'", wf)
+        self.assertIn("persist-credentials: false", wf)
+        self.assertIn("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", wf)
+
+    def test_manual_token_preflight_only_uses_existing_fail_closed_inventory(self):
+        wf = (ROOT / ".github/workflows/ghcr-readonly-token-preflight.yml").read_text()
+        self.assertIn("from tools.check_readonly_ghcr_package import GateDenied, check, status", wf)
+        self.assertIn('observed = status(os.environ.get("GH_TOKEN", ""))', wf)
+        self.assertIn('check("bootstrap", "before", observed)', wf)
+        self.assertIn('test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"', wf)
+        for forbidden in (
+            "docker/login-action@", "docker/build-push-action@", "docker build",
+            "docker push", "gh api -X", "curl -X", "upload-artifact@",
+            "secrets.", "write-all", "packages: write", "environment:",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, wf)
+
+
 if __name__ == "__main__":
     unittest.main()
