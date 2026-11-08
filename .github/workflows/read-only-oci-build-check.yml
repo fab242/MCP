@@ -38,7 +38,7 @@ jobs:
           test -z "$(git -C source status --porcelain)"
           cmp recipe/deploy/unraid-mcp/Dockerfile.ci-readonly source/deploy/unraid-mcp/Dockerfile.ci-readonly
           cmp recipe/deploy/unraid-mcp/requirements.docker-only.lock source/deploy/unraid-mcp/requirements.docker-only.lock
-          python3 -m unittest discover -s recipe/tests -p 'test_readonly_oci.py' -v
+          PYTHONPATH=recipe python3 -m unittest discover -s recipe/tests -p 'test_readonly_oci.py' -v
       - name: Setup buildx without login or repository credentials
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build exact source to local linux/amd64 OCI only
