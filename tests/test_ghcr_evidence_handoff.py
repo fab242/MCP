@@ -251,13 +251,14 @@ class HandoffTests(unittest.TestCase):
             {"expected": replace(grant().expected, source_sha="e" * 40)},
             {"expected": replace(grant().expected, run_id=44)},
             {"expected": replace(grant().expected, challenge=CHALLENGE_2)},
-            {"challenge": CHALLENGE_2},
         ]:
             with self.subTest(changed=changed):
                 self.denied("WORKFLOW_MISMATCH",
-                            registry=FakeTrustedRegistry(grant(**changed))
-                            if "challenge" not in changed
-                            else FakeTrustedRegistry(grant(**changed), grant()))
+                            registry=FakeTrustedRegistry(grant(**changed)))
+        # A misindexed registry must never substitute another challenge.
+        misindexed = FakeTrustedRegistry()
+        misindexed.records[CHALLENGE] = grant(challenge=CHALLENGE_2)
+        self.denied("WORKFLOW_MISMATCH", registry=misindexed)
         self.assertEqual(self.backend.calls, 0)
 
     def test_unknown_challenge_and_registry_failure(self):
@@ -272,6 +273,8 @@ class HandoffTests(unittest.TestCase):
         self.denied("UNKNOWN_ISSUER", issuers={})
         self.registry.records[CHALLENGE] = grant(issuer=OTHER_KEY)
         self.denied("UNKNOWN_ISSUER")
+        # A second trusted key cannot impersonate this grant's pinned issuer.
+        self.registry.records[CHALLENGE] = grant(issuer=KEY_ID)
         self.denied("EVIDENCE_DENIED", signed(key_id=OTHER_KEY,
                                              signing_key=ALTERNATE),
                     issuers={KEY_ID: PUBLIC, OTHER_KEY: ALT_PUBLIC})
