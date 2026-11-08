@@ -59,11 +59,9 @@ def safe_network_error(reason: object) -> str:
 
 
 def safe_http_error(code: object) -> str:
-    """Fixed labels; never interpolate a server-controlled status or message."""
-    if code in (401, 403, 404, 429):
+    """Expose only exact built-in integer HTTP codes 100..599, never metadata."""
+    if type(code) is int and 100 <= code <= 599:
         return "HTTP_" + str(code)
-    if isinstance(code, int) and 500 <= code <= 599:
-        return "HTTP_5XX"
     return "HTTP_OTHER"
 
 
