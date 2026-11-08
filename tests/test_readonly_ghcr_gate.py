@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import socket
+import ssl
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -101,12 +103,41 @@ class ReadonlyPackageGateTests(unittest.TestCase):
     def test_all_http_failures_including_404_fail_closed(self):
         with self.assertRaises(GateDenied):
             status("")
-        for code in (301, 401, 403, 404, 429, 500):
-            op = Mock(side_effect=HTTPError("https://api.github.com", code, "error", None, None))
-            with self.subTest(code=code), self.assertRaises(GateDenied):
-                status("test-token", opener=op)
+        expected = {301: "HTTP_OTHER", 401: "HTTP_401", 403: "HTTP_403",
+                    404: "HTTP_404", 429: "HTTP_429",
+                    500: "HTTP_5XX", 503: "HTTP_5XX"}
+        for code, classification in expected.items():
+            # Deliberately dangerous fake header/message: must never surface.
+            error = HTTPError("https://example.invalid/token-in-url", code,
+                              "secret HTTP message", {"Authorization": "secret-header"}, None)
+            with self.subTest(code=code), self.assertRaises(GateDenied) as raised:
+                status("test-token", opener=Mock(side_effect=error))
+            self.assertEqual(str(raised.exception), "GHCR_PREFLIGHT_ERROR=" + classification)
+            for secret in ("secret", "token-in-url", "example.invalid", "Authorization"):
+                self.assertNotIn(secret, str(raised.exception))
+
+    def test_network_error_types_are_safe_and_fail_closed(self):
+        scenarios = (
+            (URLError(socket.gaierror(-2, "secret-dns-address")), "DNS_ERROR"),
+            (URLError(ssl.SSLCertVerificationError("secret-cert-path")), "TLS_ERROR"),
+            (URLError(TimeoutError("secret-timeout-url")), "TIMEOUT"),
+            (URLError("secret-network-details"), "NETWORK_ERROR"),
+            (TimeoutError("secret-direct-timeout"), "TIMEOUT"),
+            (ConnectionError("secret-endpoint"), "NETWORK_ERROR"),
+        )
+        for cause, classification in scenarios:
+            with self.subTest(kind=classification), self.assertRaises(GateDenied) as raised:
+                status("test-token", opener=Mock(side_effect=cause))
+            self.assertEqual(str(raised.exception), "GHCR_PREFLIGHT_ERROR=" + classification)
+            self.assertNotIn("secret", str(raised.exception))
+
+    def test_diagnostics_cannot_grant_bootstrap_on_http_404(self):
+        error = HTTPError("https://example.invalid", 404, "not found", None, None)
+        with self.assertRaises(GateDenied) as raised:
+            status("test-token", opener=Mock(side_effect=error))
+        self.assertEqual(str(raised.exception), "GHCR_PREFLIGHT_ERROR=HTTP_404")
         with self.assertRaises(GateDenied):
-            status("test-token", opener=Mock(side_effect=URLError("offline")))
+            check("bootstrap", "before", "GHCR_PREFLIGHT_ERROR=HTTP_404")
 
     def test_invalid_json_and_oversize_denied(self):
         for raw in (b"{bad", b" " * (MAX_RESPONSE + 1)):
