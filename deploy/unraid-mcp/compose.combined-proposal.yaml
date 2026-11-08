@@ -1,0 +1,145 @@
+# DESIGN CONTRACT ONLY. NOT DEPLOYABLE: Authority intentionally fails startup.
+# No live installation, no granted authority, no registry digest substitutions.
+# Every image MUST be reviewed and pinned to a verified OCI sha256 digest.
+name: unraid-dual-mcp-source-proposal
+
+services:
+  unraid-readonly-mcp:
+    image: ${UNRAID_READONLY_IMAGE:?Independent verified PRIVATE read-only image digest required}
+    command: ["python", "-m", "tools.unraid_readonly.server"]
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    networks: [readonly_tunnel_link, readonly_api_egress]
+    environment:
+      UNRAID_URL: ${UNRAID_READONLY_URL:?Verified HTTPS /graphql endpoint}
+      UNRAID_READ_API_KEY: ${UNRAID_INVENTORY_READ_KEY:?Dedicated VIEWER key, independently verified scopes}
+      UNRAID_READONLY_MCP_TOKEN: ${READONLY_MCP_BEARER:?Dedicated 32+ byte bearer}
+
+  readonly-tunnel-client:
+    image: ${READONLY_TUNNEL_CLIENT_IMAGE:?Verified official client OCI digest required}
+    init: true
+    read_only: true
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [readonly_tunnel_link]
+    depends_on: [unraid-readonly-mcp]
+    environment:
+      CONTROL_PLANE_API_KEY: ${READONLY_CONTROL_PLANE_API_KEY:?Separate read tunnel runtime key}
+      CONTROL_PLANE_TUNNEL_ID: ${READONLY_CONTROL_PLANE_TUNNEL_ID:?Separately approved read tunnel ID}
+      MCP_SERVER_URL: http://unraid-readonly-mcp:3000/mcp
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${READONLY_MCP_BEARER:?Required}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${READONLY_MCP_BEARER:?Required}"
+
+  docker-only-mcp:
+    image: ${DOCKER_ONLY_MCP_IMAGE:?Previously verified PRIVATE docker-only OCI digest required}
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    networks: [docker_tunnel_link, authority_link, docker_read_egress]
+    volumes:
+      - type: bind
+        source: ${PRIVATE_ALLOWLIST_FILE:?Independently reviewed full Docker ID allowlist JSON}
+        target: /config/allowlist.json
+        read_only: true
+    environment:
+      UNRAID_URL: ${UNRAID_DOCKER_URL:?Verified HTTPS /graphql endpoint}
+      UNRAID_READ_API_KEY: ${UNRAID_DOCKER_READ_KEY:?Independent Docker-only read key}
+      DOCKER_ONLY_ALLOWLIST: /config/allowlist.json
+      DOCKER_ONLY_MCP_TOKEN: ${DOCKER_MCP_BEARER:?Separate 32+ byte bearer}
+      AUTHORITY_URL: http://docker-authority:3900/execute
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_BEARER:?Separate 32+ byte internal bearer}
+
+  docker-tunnel-client:
+    image: ${DOCKER_TUNNEL_CLIENT_IMAGE:?Separately verified official client digest required}
+    init: true
+    read_only: true
+    user: "10004:10004"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [docker_tunnel_link]
+    depends_on: [docker-only-mcp]
+    environment:
+      CONTROL_PLANE_API_KEY: ${DOCKER_CONTROL_PLANE_API_KEY:?Separate docker tunnel runtime key}
+      CONTROL_PLANE_TUNNEL_ID: ${DOCKER_CONTROL_PLANE_TUNNEL_ID:?Separately approved docker tunnel ID}
+      MCP_SERVER_URL: http://docker-only-mcp:3000/mcp
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_MCP_BEARER:?Required}"
+      MCP_DISCOVERY_EXTRA_HEADERS: "Authorization: Bearer ${DOCKER_MCP_BEARER:?Required}"
+
+  docker-authority:
+    image: ${DOCKER_AUTHORITY_IMAGE:?Previously verified PRIVATE authority OCI digest required}
+    command: ["python", "-m", "tools.unraid_docker_only.authority"]
+    init: true
+    read_only: true
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    networks: [authority_link, unraid_write_egress]
+    volumes:
+      - type: bind
+        source: ${PRIVATE_ALLOWLIST_FILE:?Same reviewed allowlist path}
+        target: /config/allowlist.json
+        read_only: true
+      - type: bind
+        source: ${PRIVATE_OPERATOR_INBOX:?Independent operator-signed permit directory}
+        target: /operator-inbox
+        read_only: true
+      - type: bind
+        source: ${PRIVATE_OPERATOR_PUBLIC_KEY:?Public Ed25519 verification PEM}
+        target: /config/operator-public.pem
+        read_only: true
+    environment:
+      AUTHORITY_ENABLE_WRITES: "disabled" # Deliberate hard lock; no env override
+      AUTHORITY_ID: ${AUTHORITY_ID:?Independent replay anchor namespace}
+      AUTHORITY_ALLOWLIST: /config/allowlist.json
+      AUTHORITY_APPROVAL_INBOX: /operator-inbox
+      AUTHORITY_PUBLIC_KEY: /config/operator-public.pem
+      AUTHORITY_INTERNAL_TOKEN: ${AUTHORITY_INTERNAL_BEARER:?Dedicated internal bearer}
+      UNRAID_URL: ${UNRAID_DOCKER_URL:?Verified HTTPS /graphql endpoint}
+      UNRAID_WRITE_API_KEY: ${UNRAID_DOCKER_WRITE_KEY:?Separately approved Docker-only write key}
+      ANCHOR_URL: ${ANCHOR_URL:?External HTTPS consume service outside Unraid restore domain}
+      ANCHOR_TOKEN: ${ANCHOR_TOKEN:?Independent replay anchor token}
+
+networks:
+  readonly_tunnel_link:
+    driver: bridge
+    internal: true
+  readonly_api_egress:
+    driver: bridge
+    internal: false
+  docker_tunnel_link:
+    driver: bridge
+    internal: true
+  docker_read_egress:
+    driver: bridge
+    internal: false
+  authority_link:
+    driver: bridge
+    internal: true
+  unraid_write_egress:
+    driver: bridge
+    internal: false
+
+# NOTE: A tunnel on an internal-only Docker bridge needs independent egress,
+# but adding a shared egress network would undo isolation. This contract is
+# intentionally NON-DEPLOYABLE until an independently reviewed per-tunnel
+# egress policy/attachment is designed and explicitly authorized.
+# No 'ports', privileged, Docker socket, host networking or broad mount.

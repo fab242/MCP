@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "kind": "unraid_capability_contract_proposal",
+  "deployment_status": "not_deployed",
+  "active_existing_surfaces": [
+    {
+      "service": "unraid-readonly-mcp",
+      "status": "source_only",
+      "tool_names": [
+        "unraid_get_version",
+        "unraid_list_containers",
+        "unraid_list_networks",
+        "unraid_get_backup_status"
+      ],
+      "write_capable": false,
+      "notes": "Backup status returns unsupported until authoritative source is approved"
+    },
+    {
+      "service": "docker-only-mcp",
+      "status": "source_only",
+      "tool_names": [
+        "docker_list_allowed",
+        "docker_get_status",
+        "docker_start_allowed",
+        "docker_stop_allowed"
+      ],
+      "write_capable": true,
+      "notes": "Start/stop cannot execute unless separately deployed Authority has valid allowlist, signed operator permit and external replay anchor; Authority disabled in proposal"
+    }
+  ],
+  "future_modules": [
+    {
+      "id": "docker_lifecycle",
+      "domain": "docker",
+      "operations": [
+        "create",
+        "delete",
+        "reconfigure"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "separate reviewed writer with typed target and independent operator signature",
+      "risk": "critical"
+    },
+    {
+      "id": "backup_read_status",
+      "domain": "backups",
+      "operations": [
+        "read_status"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "verified authoritative metadata source; no directory-existence inference",
+      "risk": "sensitive_read"
+    },
+    {
+      "id": "backup_management",
+      "domain": "backups",
+      "operations": [
+        "create_backup",
+        "restore_backup",
+        "prune_backup"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "specific external approval, backup freshness, restore dry-run and independent signed permit",
+      "risk": "critical"
+    },
+    {
+      "id": "system_settings",
+      "domain": "system",
+      "operations": [
+        "change_settings",
+        "restart_service",
+        "shutdown",
+        "reboot"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "dedicated privilege boundary and independent signed per-action permit; exclude high-risk operations by default",
+      "risk": "critical"
+    },
+    {
+      "id": "storage_management",
+      "domain": "storage",
+      "operations": [
+        "change_array_or_pool",
+        "manage_volume",
+        "format_or_delete_storage"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "per-operation scope, human safety review, verified recovery path; no generic shell",
+      "risk": "critical"
+    },
+    {
+      "id": "share_management",
+      "domain": "shares",
+      "operations": [
+        "create_share",
+        "change_share",
+        "delete_share"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "separate validated share IDs/paths, backups and independent approval",
+      "risk": "critical"
+    },
+    {
+      "id": "user_management",
+      "domain": "users",
+      "operations": [
+        "create_user",
+        "change_access",
+        "disable_or_delete_user"
+      ],
+      "default_state": "disabled",
+      "registration": "none",
+      "credential_scope": "none",
+      "proposed_control": "distinct identity-provider and administrative security review; no token or password disclosure",
+      "risk": "critical"
+    }
+  ],
+  "invariants": {
+    "no_implicit_registration": true,
+    "no_generic_graphql_mutation": true,
+    "no_unrestricted_docker_socket": true,
+    "no_runtime_feature_flags_for_future_modules": true,
+    "per_module_dedicated_api_scope": true,
+    "per_action_external_live_approval": true,
+    "independent_operator_signing": true,
+    "external_durable_replay_consumption": true,
+    "credential_separation": true,
+    "default_deny": true
+  }
+}
