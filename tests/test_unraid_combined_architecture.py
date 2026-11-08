@@ -7,7 +7,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import unittest
 from pathlib import Path
 
 from tools.unraid_capabilities.contracts import (
@@ -34,7 +33,7 @@ class CombinedArchitectureTests(unittest.TestCase):
         )
         for name in service_names:
             self.assertEqual(self.compose.count("\n  " + name + ":\n"), 1, name)
-        self.assertEqual(len(re.findall(r'^    read_only: true
+        self.assertEqual(sum(line == "    read_only: true" for line in self.compose.splitlines()), 5)
         self.assertEqual(self.compose.count('    cap_drop: [ALL]'), 5)
         self.assertEqual(self.compose.count('    security_opt: ["no-new-privileges:true"]'), 5)
         self.assertEqual(self.compose.count('    image: ${'), 5)
