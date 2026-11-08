@@ -103,9 +103,11 @@ class ReadonlyPackageGateTests(unittest.TestCase):
     def test_all_http_failures_including_404_fail_closed(self):
         with self.assertRaises(GateDenied):
             status("")
-        expected = {301: "HTTP_OTHER", 401: "HTTP_401", 403: "HTTP_403",
-                    404: "HTTP_404", 429: "HTTP_429",
-                    500: "HTTP_5XX", 503: "HTTP_5XX"}
+        expected = {100: "HTTP_100", 199: "HTTP_199", 200: "HTTP_200",
+                    301: "HTTP_301", 399: "HTTP_399",
+                    400: "HTTP_400", 401: "HTTP_401", 403: "HTTP_403",
+                    404: "HTTP_404", 422: "HTTP_422", 429: "HTTP_429",
+                    500: "HTTP_500", 503: "HTTP_503", 599: "HTTP_599"}
         for code, classification in expected.items():
             # Deliberately dangerous fake header/message: must never surface.
             error = HTTPError("https://example.invalid/token-in-url", code,
@@ -115,6 +117,21 @@ class ReadonlyPackageGateTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "GHCR_PREFLIGHT_ERROR=" + classification)
             for secret in ("secret", "token-in-url", "example.invalid", "Authorization"):
                 self.assertNotIn(secret, str(raised.exception))
+
+    def test_non_integer_or_out_of_range_http_codes_fail_closed_without_echo(self):
+        class UnsafeCode:
+            def __str__(self):
+                raise AssertionError("Untrusted code must not be formatted")
+
+        for code in (99, 600, -1, 0, None, "403", "secret-header",
+                     403.0, True, False, UnsafeCode()):
+            error = HTTPError("https://example.invalid/token-path", code,
+                              "secret message", {"Authorization": "secret-header"}, None)
+            with self.subTest(code_type=type(code).__name__), self.assertRaises(GateDenied) as raised:
+                status("secret-test-token", opener=Mock(side_effect=error))
+            self.assertEqual(str(raised.exception), "GHCR_PREFLIGHT_ERROR=HTTP_OTHER")
+            with self.assertRaises(GateDenied):
+                check("bootstrap", "before", "HTTP_OTHER")
 
     def test_network_error_types_are_safe_and_fail_closed(self):
         scenarios = (
