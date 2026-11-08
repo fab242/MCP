@@ -1,21 +1,43 @@
-"""Offline package preflight: failures never attempt publication."""
+"""Offline authenticated private GHCR inventory guard and publication safety tests."""
+from __future__ import annotations
+
+import json
 import unittest
-from urllib.error import HTTPError
+from pathlib import Path
+from urllib.error import HTTPError, URLError
 from unittest.mock import Mock
 
-from tools.check_readonly_ghcr_package import GateDenied, approval, check, status, NAME
+from tools.check_readonly_ghcr_package import (
+    GateDenied, KNOWN_PRIVATE, MAX_RESPONSE, NAME, approval, check, status,
+)
 
 PIN = "a" * 40
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def item(name: str, visibility: str = "private", owner: str = "fab242"):
+    return {"name": name, "package_type": "container", "visibility": visibility,
+            "owner": {"login": owner}}
+
+
+def controls(*extra):
+    return [item(x) for x in sorted(KNOWN_PRIVATE)] + list(extra)
 
 
 class MockResponse:
     status = 200
+
     def __init__(self, payload):
-        import json
-        self.payload = json.dumps(payload).encode()
-    def __enter__(self): return self
-    def __exit__(self, *args): return False
-    def read(self, n): return self.payload[:n]
+        self.payload = json.dumps(payload).encode() if not isinstance(payload, bytes) else payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, n):
+        return self.payload[:n]
 
 
 class ReadonlyPackageGateTests(unittest.TestCase):
@@ -23,38 +45,99 @@ class ReadonlyPackageGateTests(unittest.TestCase):
         approval(PIN, PIN, "bootstrap", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + PIN)
         approval(PIN, PIN, "publish", "AUTHORIZE_PRIVATE_READONLY_GHCR_" + PIN)
         for args in [
-            (PIN, PIN, "bootstrap", ""), (PIN, "b"*40, "bootstrap", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + PIN),
+            (PIN, PIN, "bootstrap", ""),
+            (PIN, "b" * 40, "bootstrap", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + PIN),
             ("bad", PIN, "publish", "AUTHORIZE_PRIVATE_READONLY_GHCR_" + PIN),
-            (PIN, PIN, "publish", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + PIN)]:
+            (PIN, PIN, "publish", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + PIN),
+        ]:
             with self.subTest(args=args), self.assertRaises(GateDenied):
                 approval(*args)
 
-    def test_package_identity_and_private_visibility(self):
-        op = Mock()
-        op.return_value = MockResponse({"name": NAME, "package_type": "container", "visibility": "private"})
-        self.assertEqual(status("test-token", opener=op), "private")
-        op.return_value = MockResponse({"name": NAME, "package_type": "container", "visibility": "public"})
-        with self.assertRaises(GateDenied): status("test-token", opener=op)
-        op.return_value = MockResponse({"name": "wrong", "package_type": "container", "visibility": "private"})
-        with self.assertRaises(GateDenied): status("test-token", opener=op)
+    def test_known_private_controls_required_for_absent(self):
+        op = Mock(return_value=MockResponse(controls()))
+        self.assertEqual(status("test-token", opener=op), "absent")
+        self.assertEqual(op.call_count, 1)
+        request = op.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url,
+                         "https://api.github.com/users/fab242/packages?package_type=container&per_page=100&page=1")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
+        for incomplete in ([], [item("unraid-docker-only-mcp")],
+                           [item("unraid-docker-authority", "public")],
+                           [item("unraid-docker-only-mcp", owner="other"), item("unraid-docker-authority")]):
+            with self.subTest(incomplete=incomplete), self.assertRaises(GateDenied):
+                status("test-token", opener=Mock(return_value=MockResponse(incomplete)))
 
-    def test_no_or_denied_permission_fails(self):
-        with self.assertRaises(GateDenied): status("")
-        for http_code in (401, 403, 429, 500):
-            op = Mock(side_effect=HTTPError("https://example.invalid", http_code, "denied", None, None))
-            with self.subTest(http_code=http_code), self.assertRaises(GateDenied):
+    def test_target_requires_private_status_and_controls(self):
+        op = Mock(return_value=MockResponse(controls(item(NAME))))
+        self.assertEqual(status("test-token", opener=op), "private")
+        for visibility in ("public", "internal", None):
+            with self.subTest(visibility=visibility), self.assertRaises(GateDenied):
+                status("test-token", opener=Mock(return_value=MockResponse(
+                    controls(item(NAME, visibility)))))
+
+    def test_complete_pagination_and_late_target(self):
+        first = controls(*(item("filler-" + str(n)) for n in range(98)))
+        self.assertEqual(len(first), 100)
+        second = [item(NAME)]
+        op = Mock(side_effect=[MockResponse(first), MockResponse(second)])
+        self.assertEqual(status("test-token", opener=op), "private")
+        self.assertEqual(op.call_count, 2)
+        self.assertIn("page=2", op.call_args.args[0].full_url)
+        op = Mock(side_effect=[MockResponse(first), MockResponse([])])
+        self.assertEqual(status("test-token", opener=op), "absent")
+
+    def test_incomplete_or_duplicate_inventory_is_denied(self):
+        for records in (
+            {"packages": controls()},
+            controls(item("broken", owner="other")),
+            controls(item("broken", visibility="secret")),
+            controls(item("unraid-docker-only-mcp")),
+            controls(item("broken")) + [False],
+        ):
+            with self.subTest(records=records), self.assertRaises(GateDenied):
+                status("test-token", opener=Mock(return_value=MockResponse(records)))
+
+    def test_all_http_failures_including_404_fail_closed(self):
+        with self.assertRaises(GateDenied):
+            status("")
+        for code in (301, 401, 403, 404, 429, 500):
+            op = Mock(side_effect=HTTPError("https://api.github.com", code, "error", None, None))
+            with self.subTest(code=code), self.assertRaises(GateDenied):
                 status("test-token", opener=op)
+        with self.assertRaises(GateDenied):
+            status("test-token", opener=Mock(side_effect=URLError("offline")))
+
+    def test_invalid_json_and_oversize_denied(self):
+        for raw in (b"{bad", b" " * (MAX_RESPONSE + 1)):
+            with self.subTest(size=len(raw)), self.assertRaises(GateDenied):
+                status("test-token", opener=Mock(return_value=MockResponse(raw)))
 
     def test_strict_bootstrap_publish_pre_and_post(self):
-        check("bootstrap", "before", "absent")
-        check("bootstrap", "after", "private")
-        check("publish", "before", "private")
-        check("publish", "after", "private")
-        for mode, stage, observed in [
+        for mode, stage, observed in (
+            ("bootstrap", "before", "absent"), ("bootstrap", "after", "private"),
+            ("publish", "before", "private"), ("publish", "after", "private"),
+        ):
+            check(mode, stage, observed)
+        for mode, stage, observed in (
             ("bootstrap", "before", "private"), ("bootstrap", "after", "absent"),
-            ("publish", "before", "absent"), ("publish", "after", "public")]:
+            ("publish", "before", "absent"), ("publish", "after", "public"),
+        ):
             with self.subTest(mode=mode, stage=stage), self.assertRaises(GateDenied):
                 check(mode, stage, observed)
+
+    def test_publisher_remains_manual_and_permission_scoped(self):
+        wf = (ROOT / ".github/workflows/ghcr-readonly-private-publish.yml").read_text()
+        triggers = wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        for forbidden in ("  push:", "  pull_request:", "  schedule:", "  workflow_run:"):
+            self.assertNotIn(forbidden, triggers)
+        self.assertIn("packages: read", wf)
+        self.assertIn("packages: write", wf)
+        self.assertIn("inputs.source_sha == github.sha", wf)
+        self.assertIn("Repeat private package gate before GHCR login", wf)
+        self.assertIn("Verify PRIVATE and OCI digest", wf)
+        self.assertNotIn("unraid-docker-authority:sha-", wf)
 
 
 if __name__ == "__main__":

@@ -82,9 +82,43 @@ Before an expressly approved manual run, the operator must separately confirm:
    bootstrap is not atomic. If post-push PRIVATE verification fails,
    STOP, investigate; no automatic privacy fix or retry.
 
-The GitHub package API's HTTP 404 cannot always distinguish absent from a
-package hidden by insufficient access; a real R3 approval should independently
-verify the package namespace and token visibility before bootstrap.
+The private package API preflight now reads the authenticated user's
+visible container inventory through `GET /users/fab242/packages?package_type=container`,
+paging through every page (maximum 100 pages at 100 entries, otherwise deny).
+GitHub documents this as a listing of packages *accessible to the requester*,
+including GitHub App installation tokens. `GET /users/fab242/packages/container/<name>`
+is unsuitable as proof of private package access; it describes an individual
+public package in the documented user endpoint contract.
+
+The list must be valid, complete within the pagination bound, and include
+**both** previously existing private control packages `unraid-docker-only-mcp`
+and `unraid-docker-authority` with private visibility and the exact user
+owner `fab242`. A target not present is considered provisionally `absent`
+**only** after those positive controls succeed. HTTP 404, 401, 403, 429, 5xx,
+malformed responses, duplicate names, missing control packages, unknown
+visibility and partial listings stop publication. During `publish` and after
+bootstrap the target itself must appear with visibility `private`.
+
+**Residual limitation:** A `GITHUB_TOKEN` scoped to `fab242/MCP` might see
+some private packages but not the entire private user namespace. Positive
+controls prove private-package access, NOT exhaustive rights over all private
+packages. Therefore the list alone cannot prove universally that the
+namespace is unused, cannot independently prove the token can publish, and
+cannot eliminate a race between list and push. The verified screenshots and
+a separately authorized operator check remain essential for bootstrap.
+
+**Non-atomic first push:** GitHub documents private-by-default first creation
+of GHCR container packages, but there is no demonstrated atomic
+"create-and-verify-private-or-rollback" operation. The post-push visibility
+check cannot undo a public or otherwise mistaken publication. No automatic
+retry, visibility rewrite, package deletion, or publish is authorized by
+this source-only patch. A **new distinct R3 publication approval** must
+explicitly consider these residual risks. No new credentials or live
+checks have been provisioned.
+
+Official documentation:
+- https://docs.github.com/en/rest/packages/packages?apiVersion=2022-11-28
+- https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry
 
 No publish, dispatch, user/organization settings, registry access, Unraid, HA,
 OpenAI tunnel, API credential, merge, release or host modification is approved.
