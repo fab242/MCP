@@ -1,6 +1,7 @@
-# R3 source-only: isolated, manual, READ-ONLY GHCR token access check.
-# No push, login, artifacts, publish, or automatic triggers.
-name: Manual read-only GHCR token preflight (no publishing)
+# R3 source-only: isolated, manual, READ-ONLY GHCR challenge run (handoff v2, phase 1).
+# Repository-scoped single-package view only; HTTP 404 is NEVER treated as absence.
+# No push, login, artifacts, evidence, signing, publish, or automatic triggers.
+name: Manual read-only GHCR challenge run (no publishing)
 
 on:
   workflow_dispatch:
@@ -9,11 +10,18 @@ on:
         description: "Exact current main SHA to check; no publication approval"
         required: true
         type: string
+      mode:
+        description: "Precondition: bootstrap (target not visible) or publish (target private)"
+        required: true
+        type: choice
+        options:
+          - bootstrap
+          - publish
 
 permissions: {}
 
 jobs:
-  inspect_private_package_inventory:
+  repo_view_challenge:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'fab242/MCP' &&
@@ -30,22 +38,20 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
-      - name: Confirm immutable source and read-only private inventory
+      - name: Repository-scoped private package view and challenge identity
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           WORKFLOW_SHA: ${{ github.sha }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"
           test "${SOURCE_SHA}" = "${WORKFLOW_SHA}"
-          python3 - <<'PY'
-          import os
-          from tools.check_readonly_ghcr_package import GateDenied, check, status
-          observed = status(os.environ.get("GH_TOKEN", ""))
-          check("bootstrap", "before", observed)
-          # Package names, credentials, inventory data never printed.
-          print("READONLY_GHCR_TOKEN_PREFLIGHT=private_controls_visible_target_absent")
-          print("No publishing rights tested or granted.")
-          PY
+          case "${MODE}" in
+            bootstrap|publish) ;;
+            *) echo "::error::Invalid mode"; exit 1 ;;
+          esac
+          # Package names, credentials and response data are never printed.
+          python3 -m tools.ghcr_gate_v2 challenge --mode "${MODE}"
