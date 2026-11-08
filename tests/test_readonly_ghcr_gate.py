@@ -142,8 +142,8 @@ class ReadonlyPackageGateTests(unittest.TestCase):
 
     def test_manual_token_preflight_is_strictly_read_only(self):
         wf = (ROOT / ".github/workflows/ghcr-readonly-token-preflight.yml").read_text()
-        self.assertIn("\\non:\\n  workflow_dispatch:", wf)
-        triggers = wf.split("\\non:\\n", 1)[1].split("\\npermissions:", 1)[0]
+        self.assertIn("\non:\n  workflow_dispatch:", wf)
+        triggers = wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("source_sha:", triggers)
         for forbidden in ("  push:", "  pull_request:", "  schedule:", "  workflow_run:"):
             self.assertNotIn(forbidden, triggers)
