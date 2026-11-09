@@ -21,6 +21,7 @@
 - No Docker socket, host filesystem, appdata mounts, writable GraphQL credential, privileged mode or host ports.
 - Dedicated read-only API key (**VIEWER** / exact required read permissions determined on the actual host), an independent >=32-byte MCP bearer, and restricted OpenAI tunnel runtime credentials are provisioned only after **separate live approval**.
 - Fixed HTTPS `/graphql` URL, trusted TLS, no redirect, no ambient proxy, bounded response and timeout; reject API GraphQL errors and unsupported schema.
+- **Pinned Unraid certificate (since 09.11.2026):** with `UNRAID_CA_CERT_PATH` the reader trusts *only* that PEM file (system CAs not loaded, hostname check off because the exact certificate is the anchor; LAN IP allowed). Mount only the **public** certificate read-only, e.g. extracted with `openssl x509 -in /boot/config/ssl/certs/<name>_unraid_bundle.pem -out unraid-cert.pem`; files containing a private key are refused. The file must be readable by UID 10001.
 - Runtime never logs credentials, request/response payloads, raw `.env` or secrets. Privileged Docker admins may still read Compose environment values. Consider file-backed credentials only following a supported runtime review.
 - No host ports. Docker bridge networks alone **do not constrain egress**: verify outbound destination policies before live use.
 - Do not add the existing `docker-authority` service to `compose.readonly.yaml`. Never grant Docker UPDATE, global mutations, ADMIN, or other write scopes.

@@ -1,4 +1,5 @@
 """Offline tests: no Unraid, Docker, registry, host, or network calls."""
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -89,7 +90,8 @@ class InventoryTests(unittest.TestCase):
 
     def test_compose_separate_and_unprivileged(self):
         text = (Path(__file__).resolve().parents[1] / "deploy/unraid-mcp/compose.readonly.yaml").read_text()
-        self.assertEqual(text.count("    read_only: true"), 2)
+        # Service-level root filesystems only (the certificate mount is deeper).
+        self.assertEqual(len(re.findall(r"^    read_only: true$", text, re.M)), 2)
         self.assertEqual(text.count("    cap_drop: [ALL]"), 2)
         self.assertNotIn("docker-authority:", text)
         for denied in ("AUTHORITY_INTERNAL_TOKEN:", "UNRAID_WRITE_API_KEY:",
