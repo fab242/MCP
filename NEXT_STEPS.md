@@ -2,10 +2,11 @@
 
 ## Aktuell offen (Stand 09.11.2026)
 
-1. **Unraid-Installation des privaten Images** `ghcr.io/fab242/unraid-readonly-mcp@sha256:7e9e9681…` zuerst lesend planen (GHCR-Pull-Zugang auf Unraid, `compose.readonly.yaml`, Rechte, Rollback); Ausführung nur mit eigener Live-Freigabe.
-2. **Spätere Updates** über denselben Ablauf im Modus `publish`: frischer Challenge-Lauf → lokaler Aussteller → Publish-Lauf; jeweils eigene produktive Freigabe.
-3. **Schlüsselpflege:** Rotation oder Widerruf des Ausstellerschlüssels nur per eigenem, freigegebenem Pin-PR.
-4. Optional: Archivierung der historischen Abschnitte in STATUS/NEXT_STEPS nach gesonderter Freigabe.
+1. **OAuth-Gateway-PR prüfen und Merge gesondert freigeben** (`tools/mcp_oauth_gateway`, nur Standardbibliothek).
+2. **Live-Freigabe Gateway (ohne Funnel):** Container im gepinnten Python-Basisimage mit read-only gemountetem, per SHA-256 geprüftem Quellstand im Netz-Namespace des Tailscale-Sidecars; simulierter OAuth-Ablauf aus dem Tailnet.
+3. **Live-Freigabe Funnel + claude.ai-Connector:** HTTPS/Funnel im Tailnet erlauben, Connector `https://<funnel-host>/mcp` anlegen, Freigabe per Passphrase, Werkzeuge testen; Rücknahme dokumentiert.
+4. **Spätere Image-Updates** über denselben Ablauf im Modus `publish` (frischer Challenge-Lauf → lokaler Aussteller → Publish-Lauf), jeweils eigene Freigabe.
+5. **Schlüsselpflege:** Rotation/Widerruf des Ausstellerschlüssels nur per eigenem, freigegebenem Pin-PR.
 
 Die folgenden Abschnitte sind **historische** Planungsstände (04./05.11.2026) und teilweise erledigt oder überholt.
 

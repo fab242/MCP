@@ -107,3 +107,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Bestätigungstext, Concurrency, SHA-Bindung, gepinnte Actions und Attestierungsprüfung bleiben; Gate-Abhängigkeit `cryptography` nur aus Wheels mit Hash-Pins (`requirements-ghcr-gate.lock`).
 
 **Status:** umgesetzt und gemergt; erste private Veröffentlichung am 09.11.2026 erfolgreich (siehe STATUS.md).
+
+## 09.11.2026 – Anbindung von claude.ai ohne Client-Software
+
+- Vorgabe: keine Software auf dem Client. claude.ai-Custom-Connectors verbinden sich aus der Anthropic-Cloud; statische Request-Header sind Beta und hier nicht verfügbar, Anthropic-MCP-Tunnels nur für Enterprise. Daher OAuth 2.1 (DCR, PKCE S256) vor dem unveränderten read-only MCP.
+- Eigenes, kleines Einzelnutzer-Gateway statt Fremd-Proxy: nur Standardbibliothek, Passphrase (scrypt) mit Sperre, Redirect fest auf `https://claude.ai/api/mcp/auth_callback`, zustandslose signierte Client-IDs und Access-Tokens, rotierende Refresh-Tokens nur als Hash gespeichert, feste Upstream-Adresse.
+- Kein neues Image/GHCR-Paket: Ausführung im bereits gepinnten Python-Basisimage mit read-only gemountetem, per Commit-SHA und SHA-256 geprüftem Quellstand (wie beim lokalen Aussteller). Das Gate und die Image-Prüfungen bleiben unverändert.
+- Öffentliche Erreichbarkeit nur über Tailscale Funnel auf dem Sidecar; Unraid öffnet keine Ports.
+
+**Status:** PR; Merge, Installation, Funnel und Connector jeweils mit eigener Freigabe.
+
