@@ -1,0 +1,9 @@
+# DOCUMENTARY EXAMPLE for the read-only update planner (tools/update_planner).
+# The planner can only ever look at the projects listed here. No secrets, URLs or
+# pins belong in this file: pins live in the bridge policy ([candidates.<project>]).
+[projects.delivery]
+target = "ha_integration"      # ha_app | ha_integration | ha_card | unraid_container
+
+[projects.flex-lyrics-aligner]
+target = "unraid_container"
+container = "flex-lyrics-aligner"   # exact Docker container name on Unraid
