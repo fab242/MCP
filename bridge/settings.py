@@ -4,7 +4,7 @@ import os
 import re
 import stat
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -35,6 +35,9 @@ class Settings:
     projects: dict[str, ProjectPolicy]
     bind_host: str = "127.0.0.1"
     bind_port: int = 8765
+    # Operator pins: an owner-approved candidate per project. Never derived from
+    # a release; empty means "no candidate approved for planning".
+    candidates: dict = field(default_factory=dict)
 
 
 def protected_file(path: Path) -> bytes:
@@ -45,11 +48,40 @@ def protected_file(path: Path) -> bytes:
     return path.read_bytes()
 
 
+_PIN_KEYS = frozenset(("version", "source_commit", "target", "digest", "artifact_name"))
+
+
+def _load_candidates(section, projects):
+    """Build exact CandidatePolicy pins; the repository always comes from [projects].
+
+    A pin is the owner's approval of one concrete candidate. It must never be
+    derived from the release it is checked against, so it is only ever read from
+    this operator-controlled file.
+    """
+    from tools.private_release_candidate import CandidatePolicy, CandidateRejected
+
+    if not isinstance(section, dict):
+        raise ConfigurationError("Invalid [candidates] section")
+    pins = {}
+    for key, val in section.items():
+        if key not in projects or not isinstance(val, dict) or set(val) != _PIN_KEYS:
+            raise ConfigurationError("Invalid candidate pin")
+        try:
+            pins[key] = CandidatePolicy(
+                project_id=key, repository=projects[key].repository,
+                source_commit=val["source_commit"], version=val["version"],
+                target=val["target"], digest=val["digest"],
+                artifact_name=val["artifact_name"])
+        except CandidateRejected as exc:
+            raise ConfigurationError("Invalid candidate pin") from exc
+    return pins
+
+
 def load_settings(path: str | Path, environ=None) -> Settings:
     env = os.environ if environ is None else environ
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    if set(data) != {"bridge", "projects"}:
-        raise ConfigurationError("Only [bridge] and [projects] are allowed")
+    if not {"bridge", "projects"} <= set(data) or set(data) - {"bridge", "projects", "candidates"}:
+        raise ConfigurationError("Only [bridge], [projects] and optional [candidates] are allowed")
     core = data["bridge"]
     if set(core) - {"app_id", "installation_id", "bind_port", "cache_dir"}:
         raise ConfigurationError("Unknown bridge option")
@@ -74,6 +106,7 @@ def load_settings(path: str | Path, environ=None) -> Settings:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 64 * 1024 * 1024:
             raise ConfigurationError("Asset must be limited to <=64 MiB")
         projects[key] = ProjectPolicy(key, val["repository"], val["workflow"], val["event"], limit)
+    candidates = _load_candidates(data.get("candidates", {}), projects)
     for name in ("BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE", "BRIDGE_CLIENTS_FILE"):
         if not env.get(name):
             raise ConfigurationError(name + " is required; no credentials in policy")
@@ -84,5 +117,5 @@ def load_settings(path: str | Path, environ=None) -> Settings:
         app_id=core["app_id"], installation_id=core["installation_id"],
         private_key_file=key_path, clients_file=clients_path,
         cache_dir=Path(core.get("cache_dir", "./.bridge-cache")),
-        projects=projects, bind_port=port,
+        projects=projects, bind_port=port, candidates=candidates,
     )

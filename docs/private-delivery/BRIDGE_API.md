@@ -14,7 +14,15 @@ Requires `Authorization: Bearer <client-token>` and project ACL. Returns `{"rele
 
 Requires same scoped authorization. Returns `application/octet-stream` only for verified release assets (Home Assistant use case). Signed OCI manifests are discoverable but their images MUST be separately authenticated and verified by the future Unraid installer.
 
-All three operations are read-only. Unsupported write methods return 405, invalid project/auth returns 403/404, upstream/sigstore failure returns 502. Metadata responses carry `Cache-Control: no-store`.
+## GET /v1/projects/{project_id}/candidate
+
+Requires same scoped authorization. Takes **no parameters**: a query string is rejected with 400, extra path segments return 404. The caller can neither choose the version nor the pin.
+
+The candidate is projected from the **operator pin** in the bridge policy file (`[candidates.<project_id>]` with `version`, `source_commit`, `target`, `digest`, `artifact_name`; the repository always comes from `[projects]`). A pin is the owner's approval of exactly one candidate and is never derived from a release. Returns `{"candidate":{...,"deployment_authorized":false}}` via `ReleaseService.resolve_candidate` (tag, Sigstore, pinned digest). Without a pin it returns 404 `no_pinned_candidate` and nothing is resolved. Authorization is checked first, so an unauthorized client learns nothing about pins.
+
+The result is planning data only. It is not an approval, not an attestation and not installation authority. Discovery of newer releases stays with `/releases`.
+
+All four operations are read-only. Unsupported write methods return 405, invalid project/auth returns 403/404, upstream/sigstore failure returns 502. Metadata responses carry `Cache-Control: no-store`.
 
 ## Publication contract
 
