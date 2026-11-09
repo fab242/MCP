@@ -54,7 +54,7 @@ class InventoryTests(unittest.TestCase):
     def test_container_redaction(self):
         fake = Mock()
         fake.execute.return_value = {"docker": {"containers": [{
-            "id": "docker:abc", "names": ["/app"], "state": "running",
+            "id": "a" * 64 + ":" + "b" * 64, "names": ["/app"], "state": "running",
             "status": "Up", "env": ["SECRET=never"], "mounts": ["/private"]
         }]}}
         result = Inventory(fake).containers()
@@ -65,7 +65,7 @@ class InventoryTests(unittest.TestCase):
     def test_network_redaction_and_fail_closed(self):
         fake = Mock()
         fake.execute.return_value = {"docker": {"networks": [{
-            "id": "net1", "name": "private", "driver": "bridge",
+            "id": "c" * 64, "name": "private", "driver": "bridge",
             "scope": "local", "options": {"token": "never"}
         }]}}
         result = Inventory(fake).networks()

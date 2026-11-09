@@ -1,8 +1,13 @@
 """Small, output-restricted read-only inventory facade."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from .graphql import Unavailable
+
+# Unraid 7.x returns "<64-hex server id>:<64-hex Docker id>" (129 chars);
+# a bare 64-hex Docker id is also accepted. Nothing else.
+_UNRAID_ID = re.compile(r"[0-9a-f]{64}(?::[0-9a-f]{64})?\Z")
 
 
 def _result(status: str, data=None, reason: str | None = None) -> dict:
@@ -17,6 +22,12 @@ def _result(status: str, data=None, reason: str | None = None) -> dict:
 
 def _safe_text(value, *, limit=128) -> str:
     if not isinstance(value, str) or len(value) > limit:
+        raise Unavailable("Unexpected Unraid metadata")
+    return value
+
+
+def _safe_id(value) -> str:
+    if not isinstance(value, str) or not _UNRAID_ID.fullmatch(value):
         raise Unavailable("Unexpected Unraid metadata")
     return value
 
@@ -57,7 +68,7 @@ class Inventory:
             if len(names) > 4 or not all(isinstance(n, str) for n in names):
                 raise Unavailable("Invalid container names")
             out.append({
-                "id": _safe_text(item.get("id")),
+                "id": _safe_id(item.get("id")),
                 "names": [_safe_text(n) for n in names],
                 "state": _safe_text(item.get("state")),
                 "status": _safe_text(item.get("status")),
@@ -74,7 +85,8 @@ class Inventory:
         for item in records:
             if not isinstance(item, dict):
                 raise Unavailable("Invalid network record")
-            out.append({key: _safe_text(item.get(key)) for key in ("id", "name", "driver", "scope")})
+            out.append({"id": _safe_id(item.get("id")),
+                        **{key: _safe_text(item.get(key)) for key in ("name", "driver", "scope")}})
         return _result("ok", out)
 
     def backups(self):
