@@ -230,7 +230,7 @@ class LocalInventoryTests(unittest.TestCase):
              patch.object(inventory, "build_opener", return_value=type("Opener", (), {
                  "open": checking(controls())})()), \
              contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.assertEqual(inventory.main(), 0)
+            self.assertEqual(inventory.main([]), 0)
         self.assertEqual(stdout.getvalue().strip(), "LOCAL_GHCR_OBSERVATION=ABSENT_PROVISIONAL")
         self.assertEqual(stderr.getvalue(), "")
         self.assertNotIn(FAKE_TOKEN, stdout.getvalue())

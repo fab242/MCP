@@ -17,6 +17,14 @@ on:
         options:
           - bootstrap
           - publish
+      package:
+        description: "Reviewed package (fixed list from tools/ghcr_packages.py)"
+        required: true
+        type: choice
+        options:
+          - mcp-release-bridge
+          - mcp-update-planner
+          - unraid-readonly-mcp
 
 permissions: {}
 
@@ -45,6 +53,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           WORKFLOW_SHA: ${{ github.sha }}
           MODE: ${{ inputs.mode }}
+          PACKAGE: ${{ inputs.package }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"
@@ -54,4 +63,4 @@ jobs:
             *) echo "::error::Invalid mode"; exit 1 ;;
           esac
           # Package names, credentials and response data are never printed.
-          python3 -m tools.ghcr_gate_v2 challenge --mode "${MODE}"
+          python3 -m tools.ghcr_gate_v2 challenge --mode "${MODE}" --package "${PACKAGE}"

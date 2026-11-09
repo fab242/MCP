@@ -38,6 +38,7 @@ import sys
 import time
 from typing import Mapping
 
+from tools import ghcr_packages
 from tools import ghcr_repo_view as repo_view
 from tools.check_readonly_ghcr_package import GateDenied, approval
 from tools.ghcr_run_identity import (
@@ -99,20 +100,32 @@ def challenge_identity(env: Mapping[str, str]) -> RunRecord:
     )
 
 
-def run_challenge(mode: str, env: Mapping[str, str], opener=None) -> list[str]:
+def _package(package: object, env: Mapping[str, str]) -> str:
+    """The selected package must be a reviewed table entry AND equal the env value."""
+    if not isinstance(package, str) or package not in ghcr_packages.PACKAGES:
+        raise GateV2Denied("UNKNOWN_PACKAGE")
+    if _env(env, "PACKAGE") != package:
+        raise GateV2Denied("PACKAGE_MISMATCH")
+    return package
+
+
+def run_challenge(mode: str, env: Mapping[str, str], opener=None,
+                  package: str = "") -> list[str]:
     """Return fixed-format output lines; raise GateV2Denied on any failure."""
     if mode not in MODES:
         raise GateV2Denied("INVALID_MODE")
+    package = _package(package, env)
     identity = challenge_identity(env)
     try:
         observations = repo_view.observe_all(_env(env, "GH_TOKEN"), opener)
-        view_result = repo_view.evaluate(mode, "before", observations)
+        view_result = repo_view.evaluate(mode, "before", observations, package)
     except repo_view.RepoViewDenied as exc:
         # RepoViewDenied codes are fixed and data-free by construction.
         raise GateV2Denied(str(exc)) from None
     return [
         "GHCR_CHALLENGE_REPO_VIEW=" + view_result,
         "GHCR_CHALLENGE_MODE=" + mode,
+        "GHCR_CHALLENGE_PACKAGE=" + package,
         "GHCR_CHALLENGE_RUN_ID=" + str(identity.run_id),
         "GHCR_CHALLENGE_RUN_ATTEMPT=" + str(identity.run_attempt),
         "GHCR_CHALLENGE_SOURCE_SHA=" + identity.head_sha,
@@ -121,13 +134,15 @@ def run_challenge(mode: str, env: Mapping[str, str], opener=None) -> list[str]:
     ]
 
 
-def _consumer_context(mode: str, env: Mapping[str, str]) -> tuple[int, int, str]:
+def _consumer_context(mode: str, env: Mapping[str, str],
+                      package: str) -> tuple[int, int, str]:
     if mode not in MODES:
         raise GateV2Denied("INVALID_MODE")
+    package = _package(package, env)
     run_id, run_attempt, sha = _run_env(env, CONSUMER_WORKFLOW_REF)
     try:
-        # Existing exact, separately approved publication confirmation.
-        approval(_env(env, "SOURCE_SHA"), sha, mode, _env(env, "CONFIRMATION"))
+        # Exact, separately approved, package-bound publication confirmation.
+        approval(_env(env, "SOURCE_SHA"), sha, mode, _env(env, "CONFIRMATION"), package)
     except GateDenied:
         raise GateV2Denied("APPROVAL_DENIED") from None
     return run_id, run_attempt, sha
@@ -146,11 +161,12 @@ def _pinned_issuers(trusted: Mapping[str, bytes] | None) -> Mapping[str, bytes]:
 
 
 def run_verify(purpose: str, mode: str, env: Mapping[str, str], opener=None,
-               trusted: Mapping[str, bytes] | None = None, clock=time.time) -> list[str]:
+               trusted: Mapping[str, bytes] | None = None, clock=time.time,
+               package: str = "") -> list[str]:
     """Consumer-side v2 verification (preflight or push). Never pushes."""
     if purpose not in VERIFY_PURPOSES:
         raise GateV2Denied("INVALID_PURPOSE")
-    run_id, run_attempt, sha = _consumer_context(mode, env)
+    run_id, run_attempt, sha = _consumer_context(mode, env, package)
     challenge_run_id = _env(env, "CHALLENGE_RUN_ID")
     if not _RUN_ID.fullmatch(challenge_run_id):
         raise GateV2Denied("INVALID_CHALLENGE_RUN_ID")
@@ -173,7 +189,7 @@ def run_verify(purpose: str, mode: str, env: Mapping[str, str], opener=None,
             evidence.encode("ascii"), purpose=purpose, mode=mode, consumer=consumer,
             challenge_run=challenge_run, consumer_listing=listing,
             repo_view_observations=observations, trusted_issuers=issuers,
-            now=int(clock()),
+            now=int(clock()), package=package,
         )
     except GateV2Denied:
         raise
@@ -184,24 +200,25 @@ def run_verify(purpose: str, mode: str, env: Mapping[str, str], opener=None,
     except v2.HandoffV2Denied as exc:
         raise GateV2Denied("HANDOFF_" + str(exc)) from None
     return [
-        "GHCR_GATE_V2=" + purpose + "/" + mode + ":" + result,
+        "GHCR_GATE_V2=" + purpose + "/" + mode + "/" + package + ":" + result,
         "Evidence content is never printed; this gate performs no push.",
     ]
 
 
-def run_after(mode: str, env: Mapping[str, str], opener=None) -> list[str]:
+def run_after(mode: str, env: Mapping[str, str], opener=None,
+              package: str = "") -> list[str]:
     """Post-push check: target PRIVATE in the repo view; digest format only."""
-    _consumer_context(mode, env)
+    _consumer_context(mode, env, package)
     digest = _env(env, "DIGEST")
     if not _DIGEST.fullmatch(digest):
         raise GateV2Denied("INVALID_DIGEST")
     try:
         observations = repo_view.observe_all(_env(env, "GH_TOKEN"), opener)
-        result = repo_view.evaluate(mode, "after", observations)
+        result = repo_view.evaluate(mode, "after", observations, package)
     except repo_view.RepoViewDenied as exc:
         raise GateV2Denied(str(exc)) from None
     return [
-        "GHCR_GATE_V2=after/" + mode + ":" + result,
+        "GHCR_GATE_V2=after/" + mode + "/" + package + ":" + result,
         "GHCR_GATE_V2_DIGEST=" + digest,
         "No visibility change, deletion or retry is performed by this gate.",
     ]
@@ -215,18 +232,19 @@ def main(argv=None, env: Mapping[str, str] | None = None, opener=None,
                        ("preflight", "consumer verification without consumption"),
                        ("push", "consumer verification before push (attempt 1 only)"),
                        ("after", "post-push repo-view PRIVATE check")):
-        commands.add_parser(name, help=text).add_argument(
-            "--mode", choices=MODES, required=True)
+        sub_parser = commands.add_parser(name, help=text)
+        sub_parser.add_argument("--mode", choices=MODES, required=True)
+        sub_parser.add_argument("--package", choices=ghcr_packages.NAMES, required=True)
     args = parser.parse_args(argv)
     environment = os.environ if env is None else env
     try:
         if args.command == "challenge":
-            lines = run_challenge(args.mode, environment, opener)
+            lines = run_challenge(args.mode, environment, opener, args.package)
         elif args.command == "after":
-            lines = run_after(args.mode, environment, opener)
+            lines = run_after(args.mode, environment, opener, args.package)
         else:
             lines = run_verify(args.command, args.mode, environment, opener,
-                               trusted, clock)
+                               trusted, clock, args.package)
     except GateV2Denied as exc:
         prefix = "GHCR challenge denied: " if args.command == "challenge" else "GHCR gate denied: "
         print(prefix + str(exc), file=sys.stderr)

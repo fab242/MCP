@@ -209,6 +209,7 @@ def verify_handoff_v2(
     repo_view_observations: Mapping[str, str],
     trusted_issuers: Mapping[str, bytes],
     now: int,
+    package: str = repo_view.TARGET,
 ) -> str:
     """Verify a synthetic v2 handoff. Never authorizes a GHCR push by itself.
 
@@ -218,6 +219,7 @@ def verify_handoff_v2(
     approved workflow integration.
     """
     if (purpose not in PURPOSES or mode not in MODES
+            or not isinstance(package, str)
             or type(now) is not int or now <= 0
             or not isinstance(consumer, RunRecord)
             or not isinstance(challenge_run, RunRecord)
@@ -227,7 +229,7 @@ def verify_handoff_v2(
     _check_challenge_run(challenge_run, consumer, now)
     _check_single_consumer(consumer, challenge_run, consumer_listing)
     try:
-        view_result = repo_view.evaluate(mode, "before", repo_view_observations)
+        view_result = repo_view.evaluate(mode, "before", repo_view_observations, package)
     except repo_view.RepoViewDenied:
         raise HandoffV2Denied("REPO_VIEW_DENIED") from None
     if _untrusted_checked_at(document) < challenge_run.created_at:
@@ -235,7 +237,7 @@ def verify_handoff_v2(
     expected = ExpectedRun(
         source_sha=consumer.head_sha, mode=mode, stage="before",
         run_id=challenge_run.run_id, run_attempt=challenge_run.run_attempt,
-        challenge=derive_challenge(challenge_run), digest=None,
+        challenge=derive_challenge(challenge_run), digest=None, package=package,
     )
     try:
         # Fresh process-local ledger on purpose: consumption is bound to the

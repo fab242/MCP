@@ -100,7 +100,7 @@ def consumer_env(mode="bootstrap", **changes) -> dict:
         "GITHUB_RUN_ID": str(Q_ID), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA,
         "SOURCE_SHA": SHA, "CONFIRMATION": prefix + SHA,
         "CHALLENGE_RUN_ID": str(P_ID), "EVIDENCE": signed(mode),
-        "DIGEST": DIGEST, "GH_TOKEN": TOKEN,
+        "DIGEST": DIGEST, "GH_TOKEN": TOKEN, "PACKAGE": view.TARGET,
     }
     env.update(changes)
     return {key: value for key, value in env.items() if value is not None}
@@ -130,6 +130,8 @@ class FakeGitHub:
         self.p = p or p_json()
         self.listing = listing if listing is not None else [self.q]
         self.packages = {name: "private" for name in view.CONTROLS}
+        self.packages.update({name: "404" for name in view.PACKAGES
+                              if name not in view.CONTROLS})
         self.packages[view.TARGET] = target
         self.packages.update(packages or {})
         self.fail = fail or {}
@@ -162,6 +164,8 @@ class FakeGitHub:
 
 def run_main(argv, env, github, trusted=TRUSTED, now=NOW):
     out, err = io.StringIO(), io.StringIO()
+    if argv[:1] and argv[0] in ("preflight", "push", "after") and "--package" not in argv:
+        argv = list(argv) + ["--package", view.TARGET]
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = gate.main(argv, env=env, opener=github, trusted=trusted, clock=lambda: now)
     return code, out.getvalue(), err.getvalue()
@@ -272,7 +276,7 @@ class VerifyHappyPathTests(unittest.TestCase):
                     code, out, err = run_main([purpose, "--mode", mode], env, github)
                     self.assertEqual((code, err), (0, ""))
                     self.assertEqual(out.splitlines()[0],
-                                     "GHCR_GATE_V2=" + purpose + "/" + mode + ":" + expected)
+                                     "GHCR_GATE_V2=" + purpose + "/" + mode + "/" + view.TARGET + ":" + expected)
                     self.assertNotIn(env["EVIDENCE"], out)
                     self.assertNotIn(NONCE, out)
                     self.assertNotIn(TOKEN, out)
@@ -378,7 +382,7 @@ class VerifyDenialTests(unittest.TestCase):
 
     def test_run_verify_rejects_unknown_purpose(self):
         with self.assertRaises(gate.GateV2Denied) as ctx:
-            gate.run_verify("deploy", "bootstrap", consumer_env(), FakeGitHub(), TRUSTED)
+            gate.run_verify("deploy", "bootstrap", consumer_env(), FakeGitHub(), TRUSTED, package=view.TARGET)
         self.assertEqual(str(ctx.exception), "INVALID_PURPOSE")
 
 
@@ -390,7 +394,7 @@ class AfterTests(unittest.TestCase):
                                           FakeGitHub(target="private"), trusted=None)
                 self.assertEqual((code, err), (0, ""))
                 self.assertEqual(out.splitlines()[:2], [
-                    "GHCR_GATE_V2=after/" + mode + ":" + view.TARGET_PRIVATE,
+                    "GHCR_GATE_V2=after/" + mode + "/" + view.TARGET + ":" + view.TARGET_PRIVATE,
                     "GHCR_GATE_V2_DIGEST=" + DIGEST])
 
     def test_after_denials(self):
@@ -424,14 +428,14 @@ class AfterTests(unittest.TestCase):
             "    def read(self, n=-1): return self.b\n"
             "opener = lambda req, timeout=None: R(req.full_url.rsplit('/', 1)[1])\n"
             f"env = {consumer_env('publish')!r}\n"
-            "print(gate.run_after('publish', env, opener)[0])\n"
+            "print(gate.run_after('publish', env, opener, 'unraid-readonly-mcp')[0])\n"
             "assert 'tools.ghcr_handoff_v2' not in sys.modules\n"
         )
         result = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(),
-                         "GHCR_GATE_V2=after/publish:" + view.TARGET_PRIVATE)
+                         "GHCR_GATE_V2=after/publish/unraid-readonly-mcp:" + view.TARGET_PRIVATE)
 
 
 if __name__ == "__main__":
