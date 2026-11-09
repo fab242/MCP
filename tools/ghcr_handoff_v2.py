@@ -43,10 +43,8 @@ publishing. All denial codes are fixed and contain no evidence or inventory.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Mapping, Sequence
 
@@ -55,12 +53,18 @@ from tools.ghcr_inventory_evidence import (
     EvidenceDenied, ExpectedRun, MAX_EVIDENCE_BYTES, MAX_FUTURE_SKEW_SECONDS,
     OfflineReplayLedger, REPOSITORY, verify_evidence,
 )
+# Standard-library-only identity primitives, re-exported unchanged so the
+# challenge run can use them without third-party packages.
+from tools.ghcr_run_identity import (  # noqa: F401  (re-exported names)
+    CHALLENGE_DOMAIN, CHALLENGE_WORKFLOW_PATH, CONSUMER_WORKFLOW_PATH,
+    WORKFLOW_BRANCH, WORKFLOW_EVENT, HandoffV2Denied, RunRecord,
+    derive_challenge,
+)
+from tools.ghcr_run_identity import REPOSITORY as _IDENTITY_REPOSITORY
 
-CHALLENGE_WORKFLOW_PATH = ".github/workflows/ghcr-readonly-token-preflight.yml"
-CONSUMER_WORKFLOW_PATH = ".github/workflows/ghcr-readonly-private-publish.yml"
-WORKFLOW_BRANCH = "main"
-WORKFLOW_EVENT = "workflow_dispatch"
-CHALLENGE_DOMAIN = b"MCP-GHCR-CHALLENGE-RUN-V2\x00"
+if _IDENTITY_REPOSITORY != REPOSITORY:  # pragma: no cover - import-time guard
+    raise ImportError("Inconsistent GHCR repository identity")
+
 CHALLENGE_RUN_MAX_AGE_SECONDS = 1800
 MAX_CONSUMER_LISTING = 100
 PURPOSES = ("preflight", "push")
@@ -73,29 +77,6 @@ _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 _RUN_FIELDS = ("id", "run_attempt", "path", "head_sha", "head_branch", "event",
                "status", "conclusion", "created_at", "updated_at", "repository")
-
-
-class HandoffV2Denied(ValueError):
-    """Fixed-code denial; never includes evidence, claims, nonces or inventory."""
-
-
-@dataclass(frozen=True)
-class RunRecord:
-    """Normalized GitHub workflow-run record. Trusted only if fetched by the
-    consumer itself from the authenticated GitHub API, never from dispatch
-    inputs or evidence."""
-
-    repository: str
-    path: str
-    run_id: int
-    run_attempt: int
-    head_sha: str
-    head_branch: str
-    event: str
-    status: str
-    conclusion: str | None
-    created_at: int
-    updated_at: int
 
 
 def _positive_int(value: object) -> bool:
@@ -156,18 +137,6 @@ def parse_consumer_listing(obj: object) -> tuple[RunRecord, ...]:
     if len({record.run_id for record in records}) != len(records):
         raise HandoffV2Denied("INCOMPLETE_LISTING")
     return records
-
-
-def derive_challenge(run: RunRecord) -> str:
-    """Deterministic, domain-separated 128-bit challenge for challenge run P."""
-    if not isinstance(run, RunRecord):
-        raise HandoffV2Denied("INVALID_INPUT")
-    identity = json.dumps(
-        {"head_sha": run.head_sha, "path": run.path, "repository": run.repository,
-         "run_attempt": run.run_attempt, "run_id": run.run_id},
-        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-    ).encode("ascii")
-    return hashlib.sha256(CHALLENGE_DOMAIN + identity).hexdigest()[:32]
 
 
 def _check_consumer(consumer: RunRecord, purpose: str, now: int) -> None:

@@ -206,16 +206,27 @@ class ReadonlyPackageGateTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", wf)
         self.assertIn("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", wf)
 
-    def test_manual_token_preflight_only_uses_existing_fail_closed_inventory(self):
+    def test_manual_challenge_run_uses_only_repo_view_challenge(self):
+        # Handoff v2 phase 1: the list endpoint is not enabled for GitHub App
+        # tokens (CI HTTP 400); the workflow uses the single-package repo view.
         wf = (ROOT / ".github/workflows/ghcr-readonly-token-preflight.yml").read_text()
-        self.assertIn("from tools.check_readonly_ghcr_package import GateDenied, check, status", wf)
-        self.assertIn('observed = status(os.environ.get("GH_TOKEN", ""))', wf)
-        self.assertIn('check("bootstrap", "before", observed)', wf)
+        self.assertIn('python3 -m tools.ghcr_gate_v2 challenge --mode "${MODE}"', wf)
+        self.assertEqual(wf.count("tools.ghcr_gate_v2"), 1)
         self.assertIn('test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"', wf)
+        self.assertIn('test "${SOURCE_SHA}" = "${WORKFLOW_SHA}"', wf)
+        self.assertIn("MODE: ${{ inputs.mode }}", wf)
+        triggers = wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("mode:", triggers)
+        self.assertIn("type: choice", triggers)
+        # Inputs reach the shell only through env, never via direct expansion.
+        run_block = wf.split("run: |", 1)[1]
+        self.assertNotIn("${{", run_block)
         for forbidden in (
+            "check_readonly_ghcr_package", "/users/fab242/packages?",
             "docker/login-action@", "docker/build-push-action@", "docker build",
-            "docker push", "gh api -X", "curl -X", "upload-artifact@",
-            "secrets.", "write-all", "packages: write", "environment:",
+            "docker push", "gh api", "curl ", "upload-artifact@",
+            "secrets.", "write-all", "packages: write", "actions: read",
+            "actions: write", "id-token", "environment:", "pip install",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, wf)
