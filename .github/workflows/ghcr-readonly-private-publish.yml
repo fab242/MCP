@@ -1,5 +1,8 @@
 # SOURCE ONLY until a DISTINCT R3 private GHCR publication approval.
 # No PR, push, tag, schedule or merge triggers. One isolated package, never Authority.
+# Handoff v2 gate: signed user-level evidence bound to a read-only challenge run,
+# single-consumer rule and repository-scoped single-package view. HTTP 404 is
+# never absence. Fails closed while no issuer key is pinned (tools/ghcr_trust.py).
 name: Manually approved private GHCR read-only inventory publish
 
 on:
@@ -20,6 +23,14 @@ on:
         description: "Separately approved AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_<sha> or AUTHORIZE_PRIVATE_READONLY_GHCR_<sha>"
         required: true
         type: string
+      challenge_run_id:
+        description: "Run id of the successful read-only challenge run on the same SHA (fresh dispatch, max 30 min)"
+        required: true
+        type: string
+      evidence:
+        description: "Signed evidence JSON from the local issuer (not secret; valid 5 min)"
+        required: true
+        type: string
 
 permissions: {}
 
@@ -35,16 +46,32 @@ jobs:
       github.ref == 'refs/heads/main' &&
       inputs.source_sha == github.sha
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
+      actions: read
     steps:
       - name: Checkout audited preflight from protected main
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Confirm exact manual approval and PRIVATE/absent package state
+      - name: Install ONLY SHA-256 pinned gate wheels offline
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest /tmp/mcp-gate-wheelhouse -r requirements-ghcr-gate.lock
+          python3 -m tools.pilot_check_wheelhouse \
+            --lock requirements-ghcr-gate.lock --wheelhouse /tmp/mcp-gate-wheelhouse
+          python3 -m venv /tmp/mcp-gate-venv
+          /tmp/mcp-gate-venv/bin/python -m pip install --no-index \
+            --find-links=/tmp/mcp-gate-wheelhouse --only-binary=:all: \
+            --require-hashes -r requirements-ghcr-gate.lock
+      - name: Confirm exact manual approval and handoff v2 evidence without consumption
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,10 +79,13 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
           MODE: ${{ inputs.mode }}
+          CHALLENGE_RUN_ID: ${{ inputs.challenge_run_id }}
+          EVIDENCE: ${{ inputs.evidence }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${WORKFLOW_SHA}"
-          python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage before
+          # Evidence, credentials and inventory data are never printed.
+          /tmp/mcp-gate-venv/bin/python -m tools.ghcr_gate_v2 preflight --mode "${MODE}"
 
   ghcr_publish:
     needs: private_package_preflight
@@ -65,6 +95,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     env:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       IMAGE: ghcr.io/fab242/unraid-readonly-mcp
@@ -89,13 +120,28 @@ jobs:
           test -f source/deploy/unraid-mcp/Dockerfile.ci-readonly
           test -f source/deploy/unraid-mcp/requirements.docker-only.lock
           echo "SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)" >> "${GITHUB_ENV}"
+      - name: Install ONLY SHA-256 pinned gate wheels offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest /tmp/mcp-gate-wheelhouse -r source/requirements-ghcr-gate.lock
+          PYTHONPATH=source python3 -m tools.pilot_check_wheelhouse \
+            --lock source/requirements-ghcr-gate.lock --wheelhouse /tmp/mcp-gate-wheelhouse
+          python3 -m venv /tmp/mcp-gate-venv
+          /tmp/mcp-gate-venv/bin/python -m pip install --no-index \
+            --find-links=/tmp/mcp-gate-wheelhouse --only-binary=:all: \
+            --require-hashes -r source/requirements-ghcr-gate.lock
       - name: Repeat private package gate before GHCR login
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CHALLENGE_RUN_ID: ${{ inputs.challenge_run_id }}
+          EVIDENCE: ${{ inputs.evidence }}
         run: |
           set -euo pipefail
-          PYTHONPATH=source python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage before
+          # push purpose: single consumer and run attempt 1 only; nothing printed.
+          PYTHONPATH=source /tmp/mcp-gate-venv/bin/python -m tools.ghcr_gate_v2 push --mode "${MODE}"
       - name: Setup Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Authenticate only publish job to GHCR
@@ -130,7 +176,7 @@ jobs:
           DIGEST: ${{ steps.readonly.outputs.digest }}
         run: |
           set -euo pipefail
-          PYTHONPATH=source python3 -m tools.check_readonly_ghcr_package --mode "${MODE}" --stage after
+          PYTHONPATH=source python3 -m tools.ghcr_gate_v2 after --mode "${MODE}"
           [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
             echo "::error::Invalid remote immutable OCI digest"
             exit 1
