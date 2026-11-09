@@ -213,7 +213,8 @@ class ChallengeTests(unittest.TestCase):
 
     def test_invalid_cli_usage_exits_with_usage_error(self):
         for argv in ([], ["challenge"], ["challenge", "--mode", "deploy"],
-                     ["preflight", "--mode", "bootstrap"]):
+                     ["deploy", "--mode", "bootstrap"], ["preflight"],
+                     ["after", "--mode", "x"]):
             with self.subTest(argv=argv):
                 with contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as ctx:

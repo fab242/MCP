@@ -1,25 +1,33 @@
-"""Manual GHCR gate CLI v2 - phase 1: only the read-only ``challenge`` subcommand.
+"""Manual GHCR gate CLI v2 (handoff v2). Not wired into the publish workflow yet.
 
-Used by ``.github/workflows/ghcr-readonly-token-preflight.yml`` (challenge run
-P of the handoff v2 model). It
+Subcommands:
 
-1. validates the GitHub Actions run identity from the environment (exact
-   repository, workflow file on ``refs/heads/main``, ``workflow_dispatch``,
-   run id/attempt, source SHA == workflow SHA),
-2. reads the repository-scoped single-package view with the job's
-   ``GITHUB_TOKEN`` (``packages: read``) and evaluates the stage ``before``
-   precondition for the requested mode: both private controls PRIVATE; target
-   NOT_VISIBLE for ``bootstrap`` (precondition only, NEVER absence) or PRIVATE
-   for ``publish``,
-3. prints the challenge-run identity and the derived v2 challenge. Printing is
-   a convenience: consumers recompute the challenge from the authenticated run
-   record and never trust this output.
+``challenge`` (phase 1, used by ``ghcr-readonly-token-preflight.yml``)
+    Challenge run P: validates its own Actions identity, evaluates the
+    repository-scoped single-package view for stage ``before`` (both private
+    controls PRIVATE; target NOT_VISIBLE for ``bootstrap`` - precondition
+    only, NEVER absence - or PRIVATE for ``publish``) and prints the
+    challenge-run identity plus the derived challenge. No evidence, signing,
+    writes or rights.
 
-It produces no evidence, signs nothing, writes nothing and grants nothing.
+``preflight`` / ``push`` (phase 2, for a future consumer run Q)
+    Validates Q's Actions identity and the existing exact publication
+    confirmation, reads ``CHALLENGE_RUN_ID`` and ``EVIDENCE`` only from the
+    environment (strict formats), requires a pinned issuer key
+    (``tools/ghcr_trust.py``, EMPTY today -> always ``NO_TRUSTED_ISSUER``),
+    fetches Q's and P's run records and the single-consumer listing with Q's
+    ``GITHUB_TOKEN``, reads the repo view and calls
+    ``ghcr_handoff_v2.verify_handoff_v2``. ``push`` additionally requires
+    run_attempt 1. The evidence is never printed. The gate never pushes.
 
-This module MUST stay importable with the Python standard library only: the
-challenge workflow runs on the runner's system Python without installing
-packages. Future subcommands needing ``cryptography`` must import it lazily.
+``after`` (phase 2)
+    Validates identity, confirmation and digest format and requires the
+    freshly pushed target to be PRIVATE in the repo view.
+
+Import rule: this module and the ``challenge``/``after`` paths MUST stay
+standard-library-only (the challenge workflow uses the runner's system
+Python). ``preflight``/``push`` import ``cryptography``-dependent modules
+lazily. Every denial is a fixed, data-free code.
 """
 from __future__ import annotations
 
@@ -27,24 +35,31 @@ import argparse
 import os
 import re
 import sys
+import time
 from typing import Mapping
 
 from tools import ghcr_repo_view as repo_view
+from tools.check_readonly_ghcr_package import GateDenied, approval
 from tools.ghcr_run_identity import (
-    CHALLENGE_WORKFLOW_PATH, REPOSITORY, WORKFLOW_BRANCH, WORKFLOW_EVENT,
-    RunRecord, derive_challenge,
+    CHALLENGE_WORKFLOW_PATH, CONSUMER_WORKFLOW_PATH, REPOSITORY, WORKFLOW_BRANCH,
+    WORKFLOW_EVENT, RunRecord, derive_challenge,
 )
 
 MODES = ("bootstrap", "publish")
+VERIFY_PURPOSES = ("preflight", "push")
 EXPECTED_REF = "refs/heads/" + WORKFLOW_BRANCH
 EXPECTED_WORKFLOW_REF = REPOSITORY + "/" + CHALLENGE_WORKFLOW_PATH + "@" + EXPECTED_REF
+CONSUMER_WORKFLOW_REF = REPOSITORY + "/" + CONSUMER_WORKFLOW_PATH + "@" + EXPECTED_REF
+MAX_EVIDENCE_INPUT = 8192
 _RUN_ID = re.compile(r"[1-9][0-9]{0,19}\Z")
 _RUN_ATTEMPT = re.compile(r"[1-9][0-9]{0,3}\Z")
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
+_EVIDENCE = re.compile(r"\{[\x20-\x7e]{0,%d}\}\Z" % (MAX_EVIDENCE_INPUT - 2))
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
 
 class GateV2Denied(RuntimeError):
-    """Fixed-code denial; never contains tokens, responses or inventory."""
+    """Fixed-code denial; never contains tokens, responses, evidence or inventory."""
 
 
 def _env(env: Mapping[str, str], name: str) -> str:
@@ -52,15 +67,15 @@ def _env(env: Mapping[str, str], name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def challenge_identity(env: Mapping[str, str]) -> RunRecord:
-    """Validate and normalize the challenge run's own identity from Actions env."""
+def _run_env(env: Mapping[str, str], workflow_ref: str) -> tuple[int, int, str]:
+    """Validate the Actions run identity for one exact workflow file on main."""
     if _env(env, "GITHUB_REPOSITORY") != REPOSITORY:
         raise GateV2Denied("WRONG_REPOSITORY")
     if _env(env, "GITHUB_EVENT_NAME") != WORKFLOW_EVENT:
         raise GateV2Denied("WRONG_EVENT")
     if _env(env, "GITHUB_REF") != EXPECTED_REF:
         raise GateV2Denied("WRONG_REF")
-    if _env(env, "GITHUB_WORKFLOW_REF") != EXPECTED_WORKFLOW_REF:
+    if _env(env, "GITHUB_WORKFLOW_REF") != workflow_ref:
         raise GateV2Denied("WRONG_WORKFLOW")
     run_id, run_attempt = _env(env, "GITHUB_RUN_ID"), _env(env, "GITHUB_RUN_ATTEMPT")
     if not _RUN_ID.fullmatch(run_id) or not _RUN_ATTEMPT.fullmatch(run_attempt):
@@ -68,11 +83,17 @@ def challenge_identity(env: Mapping[str, str]) -> RunRecord:
     sha = _env(env, "GITHUB_SHA")
     if not _SHA.fullmatch(sha) or _env(env, "SOURCE_SHA") != sha:
         raise GateV2Denied("SOURCE_SHA_MISMATCH")
+    return int(run_id), int(run_attempt), sha
+
+
+def challenge_identity(env: Mapping[str, str]) -> RunRecord:
+    """Validate and normalize the challenge run's own identity from Actions env."""
+    run_id, run_attempt, sha = _run_env(env, EXPECTED_WORKFLOW_REF)
     # Timestamps/status are not part of the challenge identity (see
     # derive_challenge); the consumer re-derives from the API run record.
     return RunRecord(
-        repository=REPOSITORY, path=CHALLENGE_WORKFLOW_PATH, run_id=int(run_id),
-        run_attempt=int(run_attempt), head_sha=sha, head_branch=WORKFLOW_BRANCH,
+        repository=REPOSITORY, path=CHALLENGE_WORKFLOW_PATH, run_id=run_id,
+        run_attempt=run_attempt, head_sha=sha, head_branch=WORKFLOW_BRANCH,
         event=WORKFLOW_EVENT, status="in_progress", conclusion=None,
         created_at=0, updated_at=0,
     )
@@ -100,16 +121,115 @@ def run_challenge(mode: str, env: Mapping[str, str], opener=None) -> list[str]:
     ]
 
 
-def main(argv=None, env: Mapping[str, str] | None = None, opener=None) -> int:
+def _consumer_context(mode: str, env: Mapping[str, str]) -> tuple[int, int, str]:
+    if mode not in MODES:
+        raise GateV2Denied("INVALID_MODE")
+    run_id, run_attempt, sha = _run_env(env, CONSUMER_WORKFLOW_REF)
+    try:
+        # Existing exact, separately approved publication confirmation.
+        approval(_env(env, "SOURCE_SHA"), sha, mode, _env(env, "CONFIRMATION"))
+    except GateDenied:
+        raise GateV2Denied("APPROVAL_DENIED") from None
+    return run_id, run_attempt, sha
+
+
+def _pinned_issuers(trusted: Mapping[str, bytes] | None) -> Mapping[str, bytes]:
+    if trusted is None:
+        from tools import ghcr_trust
+        try:
+            trusted = ghcr_trust.trusted_issuers()
+        except ghcr_trust.TrustDenied:
+            raise GateV2Denied("INVALID_TRUST_PIN") from None
+    if not isinstance(trusted, Mapping) or not trusted:
+        raise GateV2Denied("NO_TRUSTED_ISSUER")
+    return trusted
+
+
+def run_verify(purpose: str, mode: str, env: Mapping[str, str], opener=None,
+               trusted: Mapping[str, bytes] | None = None, clock=time.time) -> list[str]:
+    """Consumer-side v2 verification (preflight or push). Never pushes."""
+    if purpose not in VERIFY_PURPOSES:
+        raise GateV2Denied("INVALID_PURPOSE")
+    run_id, run_attempt, sha = _consumer_context(mode, env)
+    challenge_run_id = _env(env, "CHALLENGE_RUN_ID")
+    if not _RUN_ID.fullmatch(challenge_run_id):
+        raise GateV2Denied("INVALID_CHALLENGE_RUN_ID")
+    evidence = _env(env, "EVIDENCE")
+    if not _EVIDENCE.fullmatch(evidence):
+        raise GateV2Denied("INVALID_EVIDENCE_INPUT")
+    issuers = _pinned_issuers(trusted)
+    # Lazy: these modules require third-party packages (cryptography).
+    from tools import ghcr_handoff_v2 as v2
+    from tools import ghcr_run_records as records
+    token = _env(env, "GH_TOKEN")
+    try:
+        consumer = records.fetch_run(run_id, token, opener)
+        if consumer.run_attempt != run_attempt or consumer.head_sha != sha:
+            raise GateV2Denied("CONSUMER_ENV_MISMATCH")
+        challenge_run = records.fetch_run(int(challenge_run_id), token, opener)
+        listing = records.fetch_consumer_listing(challenge_run.created_at, token, opener)
+        observations = repo_view.observe_all(token, opener)
+        result = v2.verify_handoff_v2(
+            evidence.encode("ascii"), purpose=purpose, mode=mode, consumer=consumer,
+            challenge_run=challenge_run, consumer_listing=listing,
+            repo_view_observations=observations, trusted_issuers=issuers,
+            now=int(clock()),
+        )
+    except GateV2Denied:
+        raise
+    except records.RunRecordsDenied as exc:
+        raise GateV2Denied(str(exc)) from None
+    except repo_view.RepoViewDenied as exc:
+        raise GateV2Denied(str(exc)) from None
+    except v2.HandoffV2Denied as exc:
+        raise GateV2Denied("HANDOFF_" + str(exc)) from None
+    return [
+        "GHCR_GATE_V2=" + purpose + "/" + mode + ":" + result,
+        "Evidence content is never printed; this gate performs no push.",
+    ]
+
+
+def run_after(mode: str, env: Mapping[str, str], opener=None) -> list[str]:
+    """Post-push check: target PRIVATE in the repo view; digest format only."""
+    _consumer_context(mode, env)
+    digest = _env(env, "DIGEST")
+    if not _DIGEST.fullmatch(digest):
+        raise GateV2Denied("INVALID_DIGEST")
+    try:
+        observations = repo_view.observe_all(_env(env, "GH_TOKEN"), opener)
+        result = repo_view.evaluate(mode, "after", observations)
+    except repo_view.RepoViewDenied as exc:
+        raise GateV2Denied(str(exc)) from None
+    return [
+        "GHCR_GATE_V2=after/" + mode + ":" + result,
+        "GHCR_GATE_V2_DIGEST=" + digest,
+        "No visibility change, deletion or retry is performed by this gate.",
+    ]
+
+
+def main(argv=None, env: Mapping[str, str] | None = None, opener=None,
+         trusted: Mapping[str, bytes] | None = None, clock=time.time) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.ghcr_gate_v2")
     commands = parser.add_subparsers(dest="command", required=True)
-    challenge = commands.add_parser("challenge", help="read-only challenge run P")
-    challenge.add_argument("--mode", choices=MODES, required=True)
+    for name, text in (("challenge", "read-only challenge run P"),
+                       ("preflight", "consumer verification without consumption"),
+                       ("push", "consumer verification before push (attempt 1 only)"),
+                       ("after", "post-push repo-view PRIVATE check")):
+        commands.add_parser(name, help=text).add_argument(
+            "--mode", choices=MODES, required=True)
     args = parser.parse_args(argv)
+    environment = os.environ if env is None else env
     try:
-        lines = run_challenge(args.mode, os.environ if env is None else env, opener)
+        if args.command == "challenge":
+            lines = run_challenge(args.mode, environment, opener)
+        elif args.command == "after":
+            lines = run_after(args.mode, environment, opener)
+        else:
+            lines = run_verify(args.command, args.mode, environment, opener,
+                               trusted, clock)
     except GateV2Denied as exc:
-        print("GHCR challenge denied: " + str(exc), file=sys.stderr)
+        prefix = "GHCR challenge denied: " if args.command == "challenge" else "GHCR gate denied: "
+        print(prefix + str(exc), file=sys.stderr)
         return 1
     for line in lines:
         print(line)
