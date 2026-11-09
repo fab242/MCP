@@ -167,27 +167,92 @@ def run_main(argv, env, github, trusted=TRUSTED, now=NOW):
     return code, out.getvalue(), err.getvalue()
 
 
+APPROVED_KEY_ID = "fab242-ghcr-issuer-2026-11"
+APPROVED_PUBLIC_KEY = bytes.fromhex(
+    "7aaf22222dfc9df78b3b3e01f6d50a21721016615b4dee2c7bee1f95e66203be")
+APPROVED_FINGERPRINT = "be146bf55951c0d91ef6a07efc15878fef6782bd5d89d59ebe44c0a9c3b53039"
+SIGSTORE_APPROVER_FINGERPRINT = (
+    "cfd978f03831869739119286ea3243db271683d99420850b5a4284c0915028cd")
+
+
 class TrustPinTests(unittest.TestCase):
-    def test_pinned_trust_is_empty_and_immutable(self):
+    def test_exactly_the_approved_issuer_key_is_pinned_and_immutable(self):
         pinned = trust.trusted_issuers()
-        self.assertEqual(dict(pinned), {})
+        self.assertEqual(dict(pinned), {APPROVED_KEY_ID: APPROVED_PUBLIC_KEY})
+        self.assertEqual(hashlib.sha256(pinned[APPROVED_KEY_ID]).hexdigest(),
+                         APPROVED_FINGERPRINT)
+        self.assertEqual(dict(trust._PINNED_FINGERPRINTS),
+                         {APPROVED_KEY_ID: APPROVED_FINGERPRINT})
         with self.assertRaises(TypeError):
             pinned["x"] = b"\0" * 32  # type: ignore[index]
 
-    def test_default_gate_fails_closed_without_network_while_pin_is_empty(self):
+    def test_pinned_key_is_neither_a_test_key_nor_the_sigstore_approver(self):
+        from tools import pilot_verify_approval
+        self.assertEqual(pilot_verify_approval.TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256,
+                         SIGSTORE_APPROVER_FINGERPRINT)
+        self.assertNotEqual(APPROVED_FINGERPRINT, SIGSTORE_APPROVER_FINGERPRINT)
+        test_seeds = (b"public MCP synthetic gate v2 seed",
+                      b"public MCP synthetic gate v2 rogue seed",
+                      b"public MCP synthetic issuer seed",
+                      b"public MCP synthetic handoff v2 seed",
+                      b"public MCP synthetic handoff seed v1")
+        for seed in test_seeds:
+            with self.subTest(seed=seed):
+                public = Ed25519PrivateKey.from_private_bytes(
+                    hashlib.sha256(seed).digest()).public_key().public_bytes(
+                    encoding=serialization.Encoding.Raw,
+                    format=serialization.PublicFormat.Raw)
+                self.assertNotEqual(public, APPROVED_PUBLIC_KEY)
+
+    def test_empty_pin_still_fails_closed_without_network(self):
+        with patch.dict(trust._PINNED, {}, clear=True), \
+                patch.dict(trust._PINNED_FINGERPRINTS, {}, clear=True):
+            for purpose in ("preflight", "push"):
+                with self.subTest(purpose=purpose):
+                    github = FakeGitHub()
+                    code, out, err = run_main([purpose, "--mode", "bootstrap"],
+                                              consumer_env(), github, trusted=None)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertEqual(err.strip(), "GHCR gate denied: NO_TRUSTED_ISSUER")
+                    self.assertEqual(github.urls, [])
+
+    def test_default_gate_rejects_evidence_not_signed_by_the_pinned_key(self):
         for purpose in ("preflight", "push"):
             with self.subTest(purpose=purpose):
                 github = FakeGitHub()
                 code, out, err = run_main([purpose, "--mode", "bootstrap"],
                                           consumer_env(), github, trusted=None)
                 self.assertEqual((code, out), (1, ""))
-                self.assertEqual(err.strip(), "GHCR gate denied: NO_TRUSTED_ISSUER")
-                self.assertEqual(github.urls, [])
+                self.assertEqual(err.strip(), "GHCR gate denied: HANDOFF_EVIDENCE_DENIED")
+
+    def test_fingerprint_mismatch_or_incomplete_pin_is_rejected(self):
+        cases = [
+            ({APPROVED_KEY_ID: APPROVED_PUBLIC_KEY}, {APPROVED_KEY_ID: "0" * 64}),
+            ({APPROVED_KEY_ID: APPROVED_PUBLIC_KEY}, {}),
+            ({}, {APPROVED_KEY_ID: APPROVED_FINGERPRINT}),
+            ({APPROVED_KEY_ID: APPROVED_PUBLIC_KEY},
+             {APPROVED_KEY_ID: APPROVED_FINGERPRINT.upper()}),
+            ({APPROVED_KEY_ID: bytes(32)}, {APPROVED_KEY_ID: APPROVED_FINGERPRINT}),
+        ]
+        for pinned, fingerprints in cases:
+            with self.subTest(pinned=list(pinned), fingerprints=list(fingerprints.values())):
+                with patch.dict(trust._PINNED, pinned, clear=True), \
+                        patch.dict(trust._PINNED_FINGERPRINTS, fingerprints, clear=True):
+                    with self.assertRaises(trust.TrustDenied):
+                        trust.trusted_issuers()
+                    code, _, err = run_main(["preflight", "--mode", "bootstrap"],
+                                            consumer_env(), FakeGitHub(), trusted=None)
+                self.assertEqual(code, 1)
+                self.assertEqual(err.strip(), "GHCR gate denied: INVALID_TRUST_PIN")
 
     def test_invalid_pin_is_rejected(self):
         for bad in ({"Bad Id": b"\0" * 32}, {"ok-id": b"short"}, {"ok-id": "x" * 32}):
             with self.subTest(bad=list(bad)):
-                with patch.dict(trust._PINNED, bad, clear=True):
+                prints = {key: hashlib.sha256(value).hexdigest()
+                          if isinstance(value, bytes) else "0" * 64
+                          for key, value in bad.items()}
+                with patch.dict(trust._PINNED, bad, clear=True), \
+                        patch.dict(trust._PINNED_FINGERPRINTS, prints, clear=True):
                     with self.assertRaises(trust.TrustDenied):
                         trust.trusted_issuers()
                     code, _, err = run_main(["preflight", "--mode", "bootstrap"],
