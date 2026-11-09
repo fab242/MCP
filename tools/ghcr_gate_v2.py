@@ -14,7 +14,7 @@ Subcommands:
     Validates Q's Actions identity and the existing exact publication
     confirmation, reads ``CHALLENGE_RUN_ID`` and ``EVIDENCE`` only from the
     environment (strict formats), requires a pinned issuer key
-    (``tools/ghcr_trust.py``, EMPTY today -> always ``NO_TRUSTED_ISSUER``),
+    (``tools/ghcr_trust.py``; an empty pin -> ``NO_TRUSTED_ISSUER``),
     fetches Q's and P's run records and the single-consumer listing with Q's
     ``GITHUB_TOKEN``, reads the repo view and calls
     ``ghcr_handoff_v2.verify_handoff_v2``. ``push`` additionally requires

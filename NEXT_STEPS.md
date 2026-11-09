@@ -1,5 +1,14 @@
 # MCP – Nächste Schritte
 
+## Aktuell offen (Stand 09.11.2026)
+
+1. **Unraid-Installation des privaten Images** `ghcr.io/fab242/unraid-readonly-mcp@sha256:7e9e9681…` zuerst lesend planen (GHCR-Pull-Zugang auf Unraid, `compose.readonly.yaml`, Rechte, Rollback); Ausführung nur mit eigener Live-Freigabe.
+2. **Spätere Updates** über denselben Ablauf im Modus `publish`: frischer Challenge-Lauf → lokaler Aussteller → Publish-Lauf; jeweils eigene produktive Freigabe.
+3. **Schlüsselpflege:** Rotation oder Widerruf des Ausstellerschlüssels nur per eigenem, freigegebenem Pin-PR.
+4. Optional: Archivierung der historischen Abschnitte in STATUS/NEXT_STEPS nach gesonderter Freigabe.
+
+Die folgenden Abschnitte sind **historische** Planungsstände (04./05.11.2026) und teilweise erledigt oder überholt.
+
 1. **Onboarding-PRs getrennt prüfen und mergen lassen:** Zentralregister und MCP-Fachrepository sind eigenständige Schreibziele mit separater Mergefreigabe.
 2. **ChatGPT und Claude einrichten:** Nach zentralem Merge den identischen Bootstrap-Text aus `fab242/ai-project-sync/projects/MCP/PROJECT_BOOTSTRAP.txt` in die KI-Projekte kopieren; aktiven GitHub-Regelabruf überprüfen.
 3. **MCP-Infrastruktur lesend inventarisieren:** Tatsächlich verbundene Server, Tools, Authentifizierungsverfahren und Beschränkungen für Home Assistant bzw. Unraid dokumentieren; keine Geheimnisse speichern.

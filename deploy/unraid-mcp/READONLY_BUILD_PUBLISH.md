@@ -55,6 +55,27 @@ independently reviewed authoritative metadata source exists.
 - A separately authorized later build review may use `docker buildx build
   --push=false` and/or CI-local loading; no build is performed by this PR.
 
+## Current gate (handoff v2, since 09.11.2026)
+
+The sections below on the list-endpoint preflight are **historical and superseded**.
+The listing endpoint `GET /users/fab242/packages` is not enabled for GitHub App
+tokens (`GITHUB_TOKEN`), which caused the CI HTTP 400. Current flow:
+
+1. **Challenge run** `ghcr-readonly-token-preflight.yml` (read-only, `mode` input):
+   single-package repo view (`tools/ghcr_repo_view.py`; both private controls
+   PRIVATE, target NOT_VISIBLE for bootstrap / PRIVATE for publish; 404 is never
+   absence) and output of the derived challenge.
+2. **Local issuer** `tools/ghcr_issue_evidence.py` on the owner's machine (classic
+   PAT `read:packages` via getpass, complete namespace observation, SQLite ledger,
+   Ed25519 key pinned in `tools/ghcr_trust.py`): signed evidence valid 5 minutes.
+3. **Publish workflow** with `challenge_run_id` and `evidence` inputs (env only):
+   `ghcr_gate_v2 preflight` → `push` (single consumer, attempt 1) → build/push →
+   `after` (repo view PRIVATE) and the unchanged digest/attestation checks.
+
+Never re-run; on any failure start again with a fresh challenge run. First private
+publication: `ghcr.io/fab242/unraid-readonly-mcp@sha256:7e9e96818daf8f58fa888de586662738040e3edd026339238081d1e05255a65c`
+(run 42579532569, 09.11.2026).
+
 ## GHCR publication gate: separate R3 approval required
 
 Only `.github/workflows/ghcr-readonly-private-publish.yml` may publish the
