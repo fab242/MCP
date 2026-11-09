@@ -30,7 +30,7 @@ def build_application(*, inventory=None):
 
     @mcp.tool()
     def unraid_list_containers() -> dict:
-        """Return only container ID, names, state and status."""
+        """Return container ID, names, state, status, image reference and image ID (config digest)."""
         return inventory.containers()
 
     @mcp.tool()

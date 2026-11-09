@@ -8,6 +8,18 @@ from .graphql import Unavailable
 # Unraid 7.x returns "<64-hex server id>:<64-hex Docker id>" (129 chars);
 # a bare 64-hex Docker id is also accepted. Nothing else.
 _UNRAID_ID = re.compile(r"[0-9a-f]{64}(?::[0-9a-f]{64})?\Z")
+# Docker image ID == SHA-256 of the image config (comparable to the registry
+# manifest's config.digest). Verified field on Unraid 7.3.4 (09.11.2026).
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
+# Conservative OCI reference subset: optional registry[:port], lowercase path
+# components, optional tag, optional @sha256 digest; or a bare image ID.
+_IMAGE_REF = re.compile(
+    r"(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?/)?"
+    r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+    r"(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*){0,8}"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"
+    r"(?:@sha256:[0-9a-f]{64})?\Z"
+    r"|sha256:[0-9a-f]{64}\Z")
 
 
 def _result(status: str, data=None, reason: str | None = None) -> dict:
@@ -24,6 +36,13 @@ def _safe_text(value, *, limit=128) -> str:
     if not isinstance(value, str) or len(value) > limit:
         raise Unavailable("Unexpected Unraid metadata")
     return value
+
+
+def _optional(value, pattern, limit):
+    """Optional image metadata: a strictly matching string or None (never raw text)."""
+    if isinstance(value, str) and len(value) <= limit and pattern.fullmatch(value):
+        return value
+    return None
 
 
 def _safe_id(value) -> str:
@@ -72,6 +91,8 @@ class Inventory:
                 "names": [_safe_text(n) for n in names],
                 "state": _safe_text(item.get("state")),
                 "status": _safe_text(item.get("status")),
+                "image": _optional(item.get("image"), _IMAGE_REF, 255),
+                "image_id": _optional(item.get("imageId"), _IMAGE_ID, 71),
             })
         return _result("ok", out)
 
