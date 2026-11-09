@@ -19,7 +19,8 @@ def build_application(*, inventory=None):
     if len(bearer.encode("utf-8")) < 32:
         raise Unavailable("MCP bearer must be at least 32 bytes")
     if inventory is None:
-        inventory = Inventory(Reader(os.environ["UNRAID_URL"], os.environ["UNRAID_READ_API_KEY"]))
+        inventory = Inventory(Reader(os.environ["UNRAID_URL"], os.environ["UNRAID_READ_API_KEY"],
+                                     ca_file=os.environ.get("UNRAID_CA_CERT_PATH") or None))
     mcp = MCPServer("Unraid Read-only Inventory")
 
     @mcp.tool()

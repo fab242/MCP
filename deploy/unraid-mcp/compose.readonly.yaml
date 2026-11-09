@@ -1,6 +1,6 @@
 # Proposal only: a separate live installation and tunnel approval are REQUIRED.
 # UNRAID_READONLY_IMAGE must be a future separately verified private OCI image.
-# No authority, writes, host ports, Docker socket, appdata or host filesystem mounts.
+# No authority, writes, host ports, Docker socket or appdata; only one read-only public certificate file.
 name: unraid-readonly-inventory-proposal
 
 services:
@@ -20,6 +20,13 @@ services:
       UNRAID_URL: ${UNRAID_URL:?Verified HTTPS /graphql endpoint required}
       UNRAID_READ_API_KEY: ${UNRAID_READ_API_KEY:?VIEWER or narrower read-only key required}
       UNRAID_READONLY_MCP_TOKEN: ${UNRAID_READONLY_MCP_TOKEN:?Separate 32+ byte bearer required}
+      UNRAID_CA_CERT_PATH: /run/unraid-ca/unraid-cert.pem
+    volumes:
+      # Only the PUBLIC Unraid certificate (never the *_unraid_bundle.pem with its key).
+      - type: bind
+        source: ${UNRAID_CA_CERT_FILE:?Public Unraid certificate PEM, no private key}
+        target: /run/unraid-ca/unraid-cert.pem
+        read_only: true
   tunnel-client:
     image: ${TUNNEL_CLIENT_IMAGE:?Separately verified immutable tunnel client digest required}
     init: true
