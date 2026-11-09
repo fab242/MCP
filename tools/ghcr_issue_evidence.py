@@ -40,6 +40,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from tools import check_local_ghcr_inventory as inventory
+from tools import ghcr_packages
 from tools import ghcr_inventory_evidence as evidence
 from tools.ghcr_replay_sqlite import ReplayStoreUnavailable, SQLiteAtomicReplay
 from tools.ghcr_run_identity import (
@@ -123,10 +124,13 @@ def challenge_for(run_id: int, run_attempt: int, source_sha: str) -> str:
 
 def issue(*, challenge_run_id: int, challenge_run_attempt: int, source_sha: str,
           mode: str, key_id: str, signing_key: Ed25519PrivateKey, ledger, token: str,
-          opener=None, now: int | None = None, nonce: str | None = None) -> bytes:
+          opener=None, now: int | None = None, nonce: str | None = None,
+          package: str = ghcr_packages.LEGACY) -> bytes:
     """Observe, reserve, sign and self-verify one evidence document."""
     if mode not in MODES:
         raise IssueDenied("INVALID_MODE")
+    if not isinstance(package, str) or package not in ghcr_packages.PACKAGES:
+        raise IssueDenied("INVALID_PACKAGE")
     if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
         raise IssueDenied("INVALID_KEY_ID")
     if not isinstance(signing_key, Ed25519PrivateKey):
@@ -137,7 +141,7 @@ def issue(*, challenge_run_id: int, challenge_run_attempt: int, source_sha: str,
     if type(now) is not int or now <= 0 or not isinstance(nonce, str) or not _NONCE.fullmatch(nonce):
         raise IssueDenied("INVALID_INPUT")
     try:
-        outcome = inventory.observe(token, opener)
+        outcome = inventory.observe(token, opener, package)
     except inventory.InventoryDenied as exc:
         raise IssueDenied("INVENTORY_" + str(exc)) from None
     if outcome != ("absent" if mode == "bootstrap" else "private"):
@@ -157,7 +161,7 @@ def issue(*, challenge_run_id: int, challenge_run_attempt: int, source_sha: str,
         raise IssueDenied("ALREADY_ISSUED")
     claims = {
         "repository": REPOSITORY, "namespace": evidence.NAMESPACE,
-        "package": evidence.TARGET, "source_sha": source_sha, "mode": mode,
+        "package": package, "source_sha": source_sha, "mode": mode,
         "stage": "before", "run_id": challenge_run_id,
         "run_attempt": challenge_run_attempt, "challenge": challenge, "nonce": nonce,
         "checked_at": now, "expires_at": now + VALIDITY_SECONDS,
@@ -178,7 +182,8 @@ def issue(*, challenge_run_id: int, challenge_run_attempt: int, source_sha: str,
             evidence.ExpectedRun(source_sha=source_sha, mode=mode, stage="before",
                                  run_id=challenge_run_id,
                                  run_attempt=challenge_run_attempt,
-                                 challenge=challenge, digest=None),
+                                 challenge=challenge, digest=None,
+                                 package=package),
             now=now, replay=evidence.OfflineReplayLedger(),
         )
     except evidence.EvidenceDenied:
@@ -200,6 +205,7 @@ def main(argv=None, *, prompt=getpass.getpass, opener=None, clock=time.time) -> 
                         type=lambda v: _positive(v, 9999))
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("--package", choices=ghcr_packages.NAMES, required=True)
     parser.add_argument("--key-id", required=True)
     parser.add_argument("--key-file", required=True)
     parser.add_argument("--ledger", required=True,
@@ -222,7 +228,7 @@ def main(argv=None, *, prompt=getpass.getpass, opener=None, clock=time.time) -> 
             challenge_run_attempt=args.challenge_run_attempt,
             source_sha=args.source_sha, mode=args.mode, key_id=args.key_id,
             signing_key=key, ledger=ledger, token=token, opener=opener,
-            now=int(clock()),
+            now=int(clock()), package=args.package,
         )
     except IssueDenied as exc:
         print("GHCR issuer denied: " + str(exc), file=sys.stderr)

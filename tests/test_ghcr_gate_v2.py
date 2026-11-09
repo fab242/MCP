@@ -38,6 +38,7 @@ def actions_env(**changes) -> dict:
         "GITHUB_SHA": SHA,
         "SOURCE_SHA": SHA,
         "GH_TOKEN": TOKEN,
+        "PACKAGE": view.TARGET,
     }
     env.update(changes)
     return {key: value for key, value in env.items() if value is not None}
@@ -63,6 +64,7 @@ class FakeGitHub:
 
     def __init__(self, target="404", **overrides):
         self.states = {name: "private" for name in view.CONTROLS}
+        self.states.update({name: "404" for name in view.PACKAGES if name not in view.CONTROLS})
         self.states[view.TARGET] = target
         self.states.update({k.replace("_", "-"): v for k, v in overrides.items()})
         self.calls = []
@@ -83,6 +85,9 @@ class FakeGitHub:
 
 def run_main(argv, env, opener):
     out, err = io.StringIO(), io.StringIO()
+    if argv[:1] and argv[0] in ("challenge", "preflight", "push", "after") \
+            and "--package" not in argv:
+        argv = list(argv) + ["--package", view.TARGET]
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = gate.main(argv, env=env, opener=opener)
     return code, out.getvalue(), err.getvalue()
@@ -223,7 +228,7 @@ class ChallengeTests(unittest.TestCase):
 
     def test_run_challenge_rejects_unknown_mode_directly(self):
         with self.assertRaises(gate.GateV2Denied) as ctx:
-            gate.run_challenge("deploy", actions_env(), FakeGitHub())
+            gate.run_challenge("deploy", actions_env(), FakeGitHub(), view.TARGET)
         self.assertEqual(str(ctx.exception), "INVALID_MODE")
 
 

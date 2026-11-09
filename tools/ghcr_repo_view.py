@@ -35,15 +35,16 @@ from typing import Mapping
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from tools import ghcr_packages
 from tools.check_readonly_ghcr_package import (
     NoRedirect, safe_http_error, safe_network_error,
 )
 
 OWNER = "fab242"
 REPOSITORY = "fab242/MCP"
-TARGET = "unraid-readonly-mcp"
-CONTROLS = ("unraid-docker-authority", "unraid-docker-only-mcp")
-PACKAGES = frozenset(CONTROLS + (TARGET,))
+TARGET = ghcr_packages.LEGACY  # default package of the first publication
+CONTROLS = ghcr_packages.CONTROL_PACKAGES
+PACKAGES = frozenset(ghcr_packages.ALL_OBSERVED)
 API_PREFIX = "https://api.github.com/users/fab242/packages/container/"
 MAX_RESPONSE = 64 * 1024
 TIMEOUT_SECONDS = 10
@@ -146,15 +147,22 @@ def observe_all(token: str, opener=None) -> dict[str, str]:
     return {name: observe(name, token, opener) for name in sorted(PACKAGES)}
 
 
-def evaluate(mode: str, stage: str, observations: Mapping[str, str]) -> str:
+def evaluate(mode: str, stage: str, observations: Mapping[str, str],
+             package: str = TARGET) -> str:
     """Pure decision over repo-view observations; never authorizes a push alone.
 
-    Both private controls must be PRIVATE (proves the token and endpoint work).
+    Both private controls must be PRIVATE (proves the token and endpoint work),
+    and so must every already published (established) package other than the
+    target. Not yet published packages may be PRIVATE or NOT_VISIBLE (a public
+    one never reaches this point: ``observe`` denies it).
     bootstrap/before needs the target NOT_VISIBLE, returned only as a
     *precondition*; every other mode/stage needs the target PRIVATE.
     """
     if mode not in ("bootstrap", "publish") or stage not in ("before", "after"):
         raise RepoViewDenied("INVALID_MODE")
+    if not isinstance(package, str) or package not in ghcr_packages.PACKAGES:
+        raise RepoViewDenied("UNEXPECTED_PACKAGE")
+    target = package
     if (not isinstance(observations, Mapping)
             or set(observations) != PACKAGES
             or any(value not in (PRIVATE, NOT_VISIBLE)
@@ -162,10 +170,14 @@ def evaluate(mode: str, stage: str, observations: Mapping[str, str]) -> str:
         raise RepoViewDenied("INVALID_OBSERVATIONS")
     if any(observations[name] != PRIVATE for name in CONTROLS):
         raise RepoViewDenied("CONTROLS_NOT_VISIBLE")
+    if any(entry.established and entry.name != target
+           and observations[entry.name] != PRIVATE
+           for entry in ghcr_packages.PACKAGES.values()):
+        raise RepoViewDenied("ESTABLISHED_NOT_VISIBLE")
     if mode == "bootstrap" and stage == "before":
-        if observations[TARGET] != NOT_VISIBLE:
+        if observations[target] != NOT_VISIBLE:
             raise RepoViewDenied("TARGET_ALREADY_VISIBLE")
         return BOOTSTRAP_PRECONDITION
-    if observations[TARGET] != PRIVATE:
+    if observations[target] != PRIVATE:
         raise RepoViewDenied("TARGET_NOT_PRIVATE")
     return TARGET_PRIVATE

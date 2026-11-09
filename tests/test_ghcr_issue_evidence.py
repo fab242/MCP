@@ -234,7 +234,7 @@ class EndToEndTests(unittest.TestCase):
             url = request.full_url
             if url.startswith(pkg):
                 name = url[len(pkg):]
-                if name == view.TARGET:
+                if name == view.TARGET or name.startswith("mcp-"):
                     raise HTTPError(url, 404, "nf", {}, io.BytesIO(b"{}"))
                 return InvResponse({"name": name, "package_type": "container",
                                     "visibility": "private", "owner": {"login": "fab242"}})
@@ -256,13 +256,15 @@ class EndToEndTests(unittest.TestCase):
             "GITHUB_RUN_ID": str(Q_ID), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA,
             "SOURCE_SHA": SHA, "CONFIRMATION": "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + SHA,
             "CHALLENGE_RUN_ID": str(P_ID), "EVIDENCE": document,
-            "GH_TOKEN": "synthetic-actions-token",
+            "GH_TOKEN": "synthetic-actions-token", "PACKAGE": view.TARGET,
         }
         for purpose in ("preflight", "push"):
             with self.subTest(purpose=purpose):
                 lines = gate.run_verify(purpose, "bootstrap", env, github,
-                                        {KEY_ID: PUBLIC}, clock=lambda: NOW)
-                self.assertEqual(lines[0], "GHCR_GATE_V2=" + purpose + "/bootstrap:"
+                                        {KEY_ID: PUBLIC}, clock=lambda: NOW,
+                                        package=view.TARGET)
+                self.assertEqual(lines[0], "GHCR_GATE_V2=" + purpose + "/bootstrap/"
+                                 + view.TARGET + ":"
                                  + v2.BOOTSTRAP_OK)
 
 
@@ -323,7 +325,8 @@ class MainTests(unittest.TestCase):
         if not key_file.exists():
             d.key_file()
         values = {"--challenge-run-id": str(P_ID), "--challenge-run-attempt": "1",
-                  "--source-sha": SHA, "--mode": "bootstrap", "--key-id": KEY_ID,
+                  "--source-sha": SHA, "--mode": "bootstrap",
+                  "--package": view.TARGET, "--key-id": KEY_ID,
                   "--key-file": str(key_file),
                   "--ledger": str(d.path / "issuer-ledger.sqlite3")}
         values.update(changes)

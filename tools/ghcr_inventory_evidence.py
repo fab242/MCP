@@ -14,12 +14,13 @@ import threading
 from dataclasses import dataclass
 from typing import Mapping
 
+from tools import ghcr_packages
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 REPOSITORY = "fab242/MCP"
 NAMESPACE = "fab242"
-TARGET = "unraid-readonly-mcp"
+TARGET = ghcr_packages.LEGACY  # default package; the expected package is explicit
 CONTROLS = frozenset({"unraid-docker-authority", "unraid-docker-only-mcp"})
 SCHEMA_VERSION = 1
 MAX_EVIDENCE_BYTES = 8192
@@ -54,6 +55,7 @@ class ExpectedRun:
     run_attempt: int
     challenge: str
     digest: str | None = None
+    package: str = ghcr_packages.LEGACY
 
 
 class OfflineReplayLedger:
@@ -93,7 +95,8 @@ def _canonical(value: object) -> bytes:
 def _expected_valid(expected: ExpectedRun) -> bool:
     if not isinstance(expected, ExpectedRun):
         return False
-    return (isinstance(expected.source_sha, str) and bool(_SHA.fullmatch(expected.source_sha))
+    return (isinstance(expected.package, str) and expected.package in ghcr_packages.PACKAGES
+            and isinstance(expected.source_sha, str) and bool(_SHA.fullmatch(expected.source_sha))
             and expected.mode in ("bootstrap", "publish")
             and expected.stage in ("before", "after")
             and type(expected.run_id) is int and expected.run_id > 0
@@ -155,7 +158,7 @@ def verify_evidence(
     except (ValueError, InvalidSignature, TypeError, OverflowError, RecursionError):
         raise EvidenceDenied("INVALID_SIGNATURE") from None
     if (claims["repository"] != REPOSITORY or claims["namespace"] != NAMESPACE
-            or claims["package"] != TARGET
+            or claims["package"] != expected.package
             or claims["source_sha"] != expected.source_sha
             or claims["mode"] != expected.mode or claims["stage"] != expected.stage
             or type(claims["run_id"]) is not int or claims["run_id"] != expected.run_id

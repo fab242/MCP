@@ -22,12 +22,19 @@ class GateDenied(RuntimeError):
     pass
 
 
-def approval(source_sha: str, workflow_sha: str, mode: str, confirmation: str) -> None:
+def approval(source_sha: str, workflow_sha: str, mode: str, confirmation: str,
+             package: str = NAME) -> None:
+    """Exact, package-bound publication confirmation (prefix from the reviewed table)."""
+    from tools import ghcr_packages
     if not SHA.fullmatch(source_sha) or source_sha != workflow_sha:
         raise GateDenied("Only an exact checked-out main SHA may be published")
     if mode not in {"bootstrap", "publish"}:
         raise GateDenied("Unknown publication mode")
-    prefix = "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" if mode == "bootstrap" else "AUTHORIZE_PRIVATE_READONLY_GHCR_"
+    try:
+        entry = ghcr_packages.get(package)
+    except ghcr_packages.PackageDenied:
+        raise GateDenied("Unknown package") from None
+    prefix = entry.confirm_first if mode == "bootstrap" else entry.confirm_publish
     if confirmation != prefix + source_sha:
         raise GateDenied("Missing exact independent publication confirmation")
 

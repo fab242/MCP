@@ -206,13 +206,15 @@ class ObserveTests(unittest.TestCase):
     def test_observe_all_reads_each_fixed_package_once_in_order(self):
         def respond(request):
             name = request.full_url.rsplit("/", 1)[1]
-            if name == view.TARGET:
+            if name == view.TARGET or name.startswith("mcp-"):
                 raise http_error(404)
             return FakeResponse(package_body(name=name))
 
         opener = Opener(respond)
         result = view.observe_all(TOKEN, opener)
         self.assertEqual(result, {
+            "mcp-release-bridge": view.NOT_VISIBLE,
+            "mcp-update-planner": view.NOT_VISIBLE,
             "unraid-docker-authority": view.PRIVATE,
             "unraid-docker-only-mcp": view.PRIVATE,
             "unraid-readonly-mcp": view.NOT_VISIBLE,
@@ -224,6 +226,8 @@ class ObserveTests(unittest.TestCase):
 class EvaluateTests(unittest.TestCase):
     def obs(self, target=view.NOT_VISIBLE, **controls):
         data = {name: view.PRIVATE for name in view.CONTROLS}
+        data.update({name: view.NOT_VISIBLE for name in view.PACKAGES
+                     if name not in view.CONTROLS})
         data.update(controls)
         data[view.TARGET] = target
         return data

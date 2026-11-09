@@ -16,11 +16,13 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from tools import ghcr_packages
+
 OWNER = "fab242"
 IDENTITY_URL = "https://api.github.com/user"
 PACKAGES_URL = "https://api.github.com/user/packages"
-TARGET = "unraid-readonly-mcp"
-PRIVATE_CONTROLS = frozenset({"unraid-docker-only-mcp", "unraid-docker-authority"})
+TARGET = ghcr_packages.LEGACY  # default package
+PRIVATE_CONTROLS = frozenset(ghcr_packages.CONTROL_PACKAGES)
 PER_PAGE = 100
 MAX_PAGES = 100  # 100 * 100 = GitHub's 10,000-result upper bound
 MAX_RESPONSE = 1024 * 1024
@@ -125,8 +127,10 @@ def _has_next(link: str, page: int) -> bool:
     return next_exists
 
 
-def observe(token: str, opener=None) -> str:
+def observe(token: str, opener=None, package: str = TARGET) -> str:
     """Return 'absent' or 'private'; neither is a publishing authorization."""
+    if not isinstance(package, str) or package not in ghcr_packages.PACKAGES:
+        raise InventoryDenied("UNEXPECTED_PACKAGE")
     if (not isinstance(token, str) or not token or "\r" in token
             or "\n" in token or "\x00" in token or not token.strip()):
         raise InventoryDenied("INVALID_TOKEN")
@@ -169,20 +173,32 @@ def observe(token: str, opener=None) -> str:
         # Even without a Link header, query the next page to prove completion.
     if not complete:
         raise InventoryDenied("INCOMPLETE_INVENTORY")
-    if not all(seen.get(package) == "private" for package in PRIVATE_CONTROLS):
+    if not all(seen.get(control) == "private" for control in PRIVATE_CONTROLS):
         raise InventoryDenied("PRIVATE_CONTROLS_MISSING")
-    if TARGET not in seen:
+    # Every other reviewed package that exists must be private as well.
+    if any(name != package and name in seen and seen[name] != "private"
+           for name in ghcr_packages.PACKAGES):
+        raise InventoryDenied("REGISTERED_PACKAGE_NOT_PRIVATE")
+    # Established (published) packages must be present, otherwise the view is suspect.
+    if any(entry.established and entry.name != package and entry.name not in seen
+           for entry in ghcr_packages.PACKAGES.values()):
+        raise InventoryDenied("ESTABLISHED_PACKAGE_MISSING")
+    if package not in seen:
         return "absent"
-    if seen[TARGET] != "private":
+    if seen[package] != "private":
         raise InventoryDenied("TARGET_NOT_PRIVATE")
     return "private"
 
 
-def main() -> int:
+def main(argv=None) -> int:
     """Interactive local observation only; never persists credentials or inventory."""
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m tools.check_local_ghcr_inventory")
+    parser.add_argument("--package", choices=ghcr_packages.NAMES, default=TARGET)
+    args = parser.parse_args(argv)
     try:
         token = getpass.getpass("GitHub classic PAT (read:packages; not displayed): ")
-        outcome = observe(token)
+        outcome = observe(token, package=args.package)
     except (EOFError, KeyboardInterrupt):
         print("LOCAL_GHCR_OBSERVATION=DENIED:INPUT_UNAVAILABLE", file=sys.stderr)
         return 1
