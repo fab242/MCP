@@ -97,3 +97,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Ed25519 approver trust pin stays **unset**. A future activation
   requires separate authorization; so do GitHub reference protections,
   public Rekor disclosure, signer runs, Releases and installations.
+
+## 08./09.11.2026 – GHCR-Gate v2 für den read-only Publish (PR #31–#35)
+
+- `GITHUB_TOKEN` darf keine Abwesenheit eines Pakets belegen: Es sieht nur repo-zugängliche Pakete, und die Listen-Endpunkte sind für App-Tokens nicht freigegeben. HTTP 404 bleibt `NOT_VISIBLE`, nie „absent“.
+- Vollständigkeit des privaten Namensraums wird **lokal** mit einem Classic PAT (`read:packages`) geprüft und als signierter Nachweis (Ed25519, Schema v1) übergeben; gebunden an einen separaten read-only Challenge-Lauf, Quell-SHA, Modus und Stufe, gültig 5 Minuten.
+- Statt eines verteilten Replay-Speichers: Single-Consumer-Regel (genau ein Publish-Lauf seit dem Challenge-Lauf) plus Push nur im ersten Laufversuch; der SQLite-Ledger verhindert doppelte Ausstellung auf der Ausstellerseite.
+- Eigener Ausstellerschlüssel, getrennt vom Sigstore-Approver; Public Key mit Fingerprint als zweiter Schreibweise gepinnt.
+- Bestätigungstext, Concurrency, SHA-Bindung, gepinnte Actions und Attestierungsprüfung bleiben; Gate-Abhängigkeit `cryptography` nur aus Wheels mit Hash-Pins (`requirements-ghcr-gate.lock`).
+
+**Status:** umgesetzt und gemergt; erste private Veröffentlichung am 09.11.2026 erfolgreich (siehe STATUS.md).

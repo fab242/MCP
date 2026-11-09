@@ -2,7 +2,7 @@
 # No PR, push, tag, schedule or merge triggers. One isolated package, never Authority.
 # Handoff v2 gate: signed user-level evidence bound to a read-only challenge run,
 # single-consumer rule and repository-scoped single-package view. HTTP 404 is
-# never absence. Fails closed while no issuer key is pinned (tools/ghcr_trust.py).
+# never absence. Evidence must be signed by the issuer key pinned in tools/ghcr_trust.py.
 name: Manually approved private GHCR read-only inventory publish
 
 on:

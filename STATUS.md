@@ -1,5 +1,14 @@
 # MCP – Status
 
+## Aktueller verifizierter Stand (09.11.2026)
+
+- **Private GHCR-Erstveröffentlichung erfolgreich:** `ghcr.io/fab242/unraid-readonly-mcp@sha256:7e9e96818daf8f58fa888de586662738040e3edd026339238081d1e05255a65c` (Tag `sha-2d0d20ee5fff714b2ec212024255844e97f1ae6a`), Publish-Lauf 42579532569 (Versuch 1), Challenge-Lauf 42577743403. Nachher-Prüfung: Repo-Sicht `PRIVATE`, genau linux/amd64, SBOM/Provenance-Attestierung vorhanden. Keine Sichtbarkeitsänderung, Löschung, Wiederholung oder Installation.
+- **HTTP-400-Ursache:** Der frühere CI-Preflight nutzte `GET /users/fab242/packages`; dieser Listen-Endpunkt ist laut GitHub-OpenAPI nicht für GitHub-App-Tokens (`GITHUB_TOKEN`) freigegeben.
+- **Gate v2 auf `main`** (PR #31–#35): Repo-Sicht über Einzelpaket-GET (`tools/ghcr_repo_view.py`, 404 = `NOT_VISIBLE`, nie Abwesenheit), Übergabevertrag v2 (`tools/ghcr_handoff_v2.py`, Challenge-Lauf getrennt vom Publish-Lauf, Single-Consumer-Regel, Push nur im ersten Versuch), Gate-CLI `tools/ghcr_gate_v2.py` (`challenge`/`preflight`/`push`/`after`), Laufdaten-Abruf, lokaler Aussteller `tools/ghcr_issue_evidence.py`, umgestellte Workflows `ghcr-readonly-token-preflight.yml` (Challenge-Lauf) und `ghcr-readonly-private-publish.yml`.
+- **Gepinnter Ausstellerschlüssel** in `tools/ghcr_trust.py`: `fab242-ghcr-issuer-2026-11`, Fingerprint `be146bf55951c0d91ef6a07efc15878fef6782bd5d89d59ebe44c0a9c3b53039`; privater Schlüssel nur lokal beim Eigentümer. Getrennt vom Sigstore-Pilot-Approver (`cfd978f0…`).
+- **Nicht nachgewiesen / nicht erfolgt:** Installation oder Betrieb des Images auf Unraid, Registry-Zugang von Unraid, HA-Anbindung.
+- Die folgenden Abschnitte sind **historische** Stände (04./05.11.2026).
+
 ## Nachgewiesener Anfangsstand (04.11.2026)
 - Privates Fach-Repository: `fab242/MCP`.
 - Ursprüngliches `main`: Initial-Commit mit einer kurzen `README.md`.
