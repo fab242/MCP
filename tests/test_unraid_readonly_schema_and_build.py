@@ -30,7 +30,7 @@ class ContractTests(unittest.TestCase):
         # NOT a claim that the installed host exposes identical fields.
         self.assertEqual(QUERIES["version"], "query ReadVersion { vars { version } }")
         self.assertEqual(QUERIES["containers"],
-                         "query ReadContainers { docker { containers { id names state status } } }")
+                         "query ReadContainers { docker { containers { id names state status image imageId } } }")
         self.assertEqual(QUERIES["networks"],
                          "query ReadNetworks { docker { networks { id name driver scope } } }")
         self.assertEqual(len(QUERIES), 3)

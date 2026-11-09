@@ -59,7 +59,7 @@ class InventoryTests(unittest.TestCase):
         }]}}
         result = Inventory(fake).containers()
         self.assertEqual(result["status"], "ok")
-        self.assertEqual(set(result["data"][0]), {"id", "names", "state", "status"})
+        self.assertEqual(set(result["data"][0]), {"id", "names", "state", "status", "image", "image_id"})
         self.assertNotIn("SECRET", str(result))
 
     def test_network_redaction_and_fail_closed(self):

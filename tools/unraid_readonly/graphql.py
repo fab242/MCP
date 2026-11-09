@@ -16,7 +16,7 @@ class Unavailable(ValueError):
 
 QUERIES = {
     "version": "query ReadVersion { vars { version } }",
-    "containers": "query ReadContainers { docker { containers { id names state status } } }",
+    "containers": "query ReadContainers { docker { containers { id names state status image imageId } } }",
     "networks": "query ReadNetworks { docker { networks { id name driver scope } } }",
 }
 

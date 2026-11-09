@@ -7,7 +7,7 @@
 | MCP tool | Fixed query | Response |
 | --- | --- | --- |
 | `unraid_get_version` | `vars { version }` | Version only; API version marked unknown |
-| `unraid_list_containers` | `docker { containers { id names state status } }` | Allowlisted fields only, no raw container inspection |
+| `unraid_list_containers` | `docker { containers { id names state status image imageId } }` | Allowlisted fields only, no raw container inspection; `image` (strict OCI reference) and `image_id` (`sha256:` config digest, comparable to the registry manifest `config.digest`) become `null` when unexpected. `repoDigests` does not exist on Unraid 7.3.4 (verified read-only 09.11.2026). |
 | `unraid_list_networks` | `docker { networks { id name driver scope } }` | Allowlisted fields only |
 | `unraid_get_backup_status` | **No query** | Always `unsupported` until a separately reviewed, authoritative backup metadata source exists |
 
