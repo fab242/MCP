@@ -114,3 +114,38 @@ class ReleaseService:
             raise ReleaseError("Artifact SHA-256 mismatch")
         self.cache.store(digest, raw)
         return raw
+
+    def resolve_candidate(self, project, version, *, policy):
+        """Resolve ONLY via the existing tag + Sigstore authenticated release path.
+
+        The policy is trusted local configuration, not caller JSON. HA payloads
+        are additionally fetched and hashed using the SAME verified manifest
+        to prevent candidate/asset TOCTOU. For OCI this authenticates signed
+        metadata only; remote registry digest/platform remain pending checks.
+        Does not grant installation authority, dispatch workflows or publish.
+        """
+        from tools.private_release_candidate import CandidatePolicy, CandidateRejected, project_candidate
+
+        if type(policy) is not CandidatePolicy or type(project) is not str or type(version) is not str:
+            raise ReleaseError("Trusted candidate policy required")
+        if project != policy.project_id or version != policy.version:
+            raise ReleaseError("Candidate request does not match pinned policy")
+        repo_policy = self.settings.projects.get(project)
+        if repo_policy is None or repo_policy.repository != policy.repository:
+            raise ReleaseError("Candidate repository is not allowed")
+        matches = [x for x in self.list_releases(project) if x["version"] == version]
+        if len(matches) != 1:
+            raise ReleaseError("Expected exactly one signed release")
+        try:
+            candidate = project_candidate(matches[0], policy)
+        except CandidateRejected as exc:
+            raise ReleaseError("Candidate policy rejected release") from exc
+        artifact = candidate["artifact"]
+        if artifact["type"] == "release_asset":
+            # No second release query: the asset ID and digest are from this
+            # very signed manifest. The GitHub client enforces size/host policy.
+            raw = self.github.asset(policy.repository, artifact["asset_id"],
+                                    repo_policy.max_asset_bytes)
+            if hashlib.sha256(raw).hexdigest() != policy.digest.partition(":")[2]:
+                raise ReleaseError("Candidate HA asset digest mismatch")
+        return candidate
