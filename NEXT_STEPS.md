@@ -2,11 +2,15 @@
 
 ## Aktuell offen (Stand 09.11.2026)
 
-1. **OAuth-Gateway-PR prüfen und Merge gesondert freigeben** (`tools/mcp_oauth_gateway`, nur Standardbibliothek).
-2. **Live-Freigabe Gateway (ohne Funnel):** Container im gepinnten Python-Basisimage mit read-only gemountetem, per SHA-256 geprüftem Quellstand im Netz-Namespace des Tailscale-Sidecars; simulierter OAuth-Ablauf aus dem Tailnet.
-3. **Live-Freigabe Funnel + claude.ai-Connector:** HTTPS/Funnel im Tailnet erlauben, Connector `https://<funnel-host>/mcp` anlegen, Freigabe per Passphrase, Werkzeuge testen; Rücknahme dokumentiert.
-4. **Spätere Image-Updates** über denselben Ablauf im Modus `publish` (frischer Challenge-Lauf → lokaler Aussteller → Publish-Lauf), jeweils eigene Freigabe.
-5. **Schlüsselpflege:** Rotation/Widerruf des Ausstellerschlüssels nur per eigenem, freigegebenem Pin-PR.
+Ziel: **einheitlicher Update-Weg Git → HA/Unraid** für ChatGPT und Claude (Plan in `deploy/UPDATE_CHANNELS_U0.md`). Jede Stufe mit eigener Freigabe:
+
+1. **U2 – Planer nur lesend:** P1/P2 als lesende MCP-Werkzeuge hinter dem vorhandenen OAuth-Gateway; read-only MCP zusätzlich mit Image/Digest je Container (R3).
+2. **U3 – HA-Ausführer (Pull)**, Pilot Delivery: geprüftes Release-Asset nur in den freigegebenen Projektordner bzw. über Supervisor-App-API; Installationsfreigabe per Passphrase (R3 + HA-Live-Freigabe).
+3. **U4 – Unraid-Ausführer**, Pilot Flex Lyrics Aligner: getrennter Dienst, feste Container-Liste, nur exakte Digests, Rollback auf vorherigen Digest (R3 + Unraid-Live-Freigabe).
+4. **U5 – signierter Release-Workflow je Projekt-Repository** (Release Contract v1), je Repo eigener PR; danach Push-Workflows mit HA-Secrets in GitHub (Flow Card) und `:latest`-Veröffentlichung (Lyrics Aligner) ablösen.
+5. **Drift bereinigen** (je Projekt): sdui-ha (live 1.0.13 > Repo 1.0.8), Spotify Flex App (Repo 1.17.6 > live 1.17.4), Haushaltsplan (package.json vs. Release-Tag), fehlende Add-on-Quellen `vertretungsplan`/`waha`.
+6. **Regeln:** `update_target` je `config.yaml` und gemeinsame Regel „Update-Kanal“ in `fab242/ai-project-sync` (eigener PR).
+7. **Betrieb:** Image-Updates des read-only MCP weiter über GHCR-Gate v2 (Modus `publish`); Gateway-Updates per neuem geprüftem Quellstand; Ausstellerschlüssel-Rotation nur per Pin-PR.
 
 Die folgenden Abschnitte sind **historische** Planungsstände (04./05.11.2026) und teilweise erledigt oder überholt.
 
