@@ -117,3 +117,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 
 **Status:** PR; Merge, Installation, Funnel und Connector jeweils mit eigener Freigabe.
 
+## 09.11.2026 – Einheitlicher Update-Weg Git → HA/Unraid (Vorschlag, U0)
+
+- Eine Quelle: nur signierte GitHub-Releases (Release Contract v1, P1); Merge, Commit oder `:latest` sind nie Installationskandidaten.
+- Ein Planer für ChatGPT und Claude: P1/P2 als lesende MCP-Werkzeuge hinter dem OAuth-Gateway, ohne Client-Software.
+- Eine Freigabe: Installation per Passphrase des Eigentümers, plattformunabhängig.
+- Pull statt Push: zwei schmale Ausführer (HA, Unraid); keine HA-/Unraid-Zugangsdaten in GitHub-Secrets als Zielbild.
+- Unraid-Ausführer getrennt vom read-only MCP (Docker-Zugriff ist root-äquivalent).
+
+**Status:** Vorschlag; U2–U5 jeweils mit eigener Freigabe.
+
