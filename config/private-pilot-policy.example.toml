@@ -12,6 +12,15 @@ workflow = ".github/workflows/private-sigstore-pilot.yml"
 event = "workflow_dispatch"
 max_asset_bytes = 1048576
 
+# Optional owner pin for planning (documentary only, deliberately not active):
+# [candidates.MCP]
+# version = "1.2.3"
+# source_commit = "<40 hex characters>"
+# target = "ha_card"            # ha_app | ha_integration | ha_card | unraid_container
+# digest = "sha256:<64 hex characters>"
+# artifact_name = "<release asset filename, or the exact GHCR repository for unraid_container>"
+# The repository always comes from [projects]; a pin is never derived from a release.
+
 # Required only for a later independently approved bridge deployment:
 # BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE=/private/app.pem
 # BRIDGE_CLIENTS_FILE=/private/clients.json
