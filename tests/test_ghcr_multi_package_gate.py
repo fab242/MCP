@@ -54,12 +54,29 @@ def obs(**states):
     return data
 
 
+class FirstPublication(unittest.TestCase):
+    """Models the state BEFORE the first publication of planner and bridge.
+
+    Since U2b-4d the real table marks both as established. These classes keep
+    covering the first-publication (bootstrap) mechanics against that earlier
+    table; the real table is covered by EstablishedStateTests and RegistryTests.
+    """
+
+    def setUp(self):
+        before = {name: replace(packages._TABLE[name], established=False)
+                  for name in (PLANNER, BRIDGE)}
+        patcher = patch.dict(packages._TABLE, before)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
 class RegistryTests(unittest.TestCase):
     def test_exactly_three_reviewed_packages(self):
         self.assertEqual(set(packages.PACKAGES), {LEGACY, PLANNER, BRIDGE})
         self.assertEqual(packages.NAMES, tuple(sorted(packages.PACKAGES)))
         self.assertEqual(set(view.PACKAGES), set(packages.PACKAGES) | set(view.CONTROLS))
-        self.assertEqual([n for n, e in packages.PACKAGES.items() if e.established], [LEGACY])
+        self.assertEqual(sorted(n for n, e in packages.PACKAGES.items() if e.established),
+                         sorted([LEGACY, PLANNER, BRIDGE]))
 
     def test_recipe_lines_come_only_from_the_table(self):
         self.assertEqual(packages.resolve_lines(PLANNER), [
@@ -109,6 +126,70 @@ class RegistryTests(unittest.TestCase):
                     packages._validate_table()
 
 
+class EstablishedStateTests(unittest.TestCase):
+    """Real table after U2b-4d: all three packages are published and private."""
+
+    ALL = (LEGACY, PLANNER, BRIDGE)
+
+    def all_private(self, **states):
+        return obs(**{LEGACY: view.PRIVATE, PLANNER: view.PRIVATE, BRIDGE: view.PRIVATE, **states})
+
+    def test_every_package_is_established_in_the_real_table(self):
+        self.assertTrue(all(packages.PACKAGES[name].established for name in self.ALL))
+
+    def test_publish_and_after_need_every_other_package_private(self):
+        for target in self.ALL:
+            for mode, stage in (("publish", "before"), ("publish", "after")):
+                with self.subTest(target=target, mode=mode, stage=stage):
+                    self.assertEqual(view.evaluate(mode, stage, self.all_private(), target),
+                                     view.TARGET_PRIVATE)
+                    for other in self.ALL:
+                        if other == target:
+                            continue
+                        with self.assertRaises(view.RepoViewDenied) as ctx:
+                            view.evaluate(mode, stage,
+                                          self.all_private(**{other: view.NOT_VISIBLE}), target)
+                        self.assertEqual(str(ctx.exception), "ESTABLISHED_NOT_VISIBLE")
+
+    def test_a_vanished_or_deleted_package_blocks_every_other_target(self):
+        for target in self.ALL:
+            for other in self.ALL:
+                if other == target:
+                    continue
+                with self.subTest(target=target, other=other):
+                    with self.assertRaises(view.RepoViewDenied) as ctx:
+                        view.evaluate("publish", "before",
+                                      self.all_private(**{other: view.NOT_VISIBLE}), target)
+                    self.assertEqual(str(ctx.exception), "ESTABLISHED_NOT_VISIBLE")
+
+    def test_bootstrap_of_an_already_published_package_is_denied(self):
+        for target in self.ALL:
+            with self.subTest(target=target):
+                with self.assertRaises(view.RepoViewDenied) as ctx:
+                    view.evaluate("bootstrap", "before", self.all_private(), target)
+                self.assertEqual(str(ctx.exception), "TARGET_ALREADY_VISIBLE")
+
+    def test_local_inventory_requires_the_other_published_packages(self):
+        everything = {PLANNER: "private", BRIDGE: "private"}
+        for target in self.ALL:
+            with self.subTest(target=target, case="complete"):
+                self.assertEqual(
+                    inventory.observe(TOKEN, FakeInventory(everything), target), "private")
+        for target, missing in ((LEGACY, (PLANNER,)), (LEGACY, (BRIDGE,)),
+                                (PLANNER, (LEGACY,)), (BRIDGE, (LEGACY,))):
+            with self.subTest(target=target, missing=missing):
+                states = {k: v for k, v in everything.items() if k not in missing}
+                with self.assertRaises(inventory.InventoryDenied) as ctx:
+                    inventory.observe(TOKEN, FakeInventory(states, missing=missing), target)
+                self.assertEqual(str(ctx.exception), "ESTABLISHED_PACKAGE_MISSING")
+        for target, missing in ((PLANNER, BRIDGE), (BRIDGE, PLANNER)):
+            with self.subTest(target=target, missing=missing):
+                states = {k: v for k, v in everything.items() if k != missing}
+                with self.assertRaises(inventory.InventoryDenied) as ctx:
+                    inventory.observe(TOKEN, FakeInventory(states), target)
+                self.assertEqual(str(ctx.exception), "ESTABLISHED_PACKAGE_MISSING")
+
+
 class ApprovalTests(unittest.TestCase):
     PREFIX = {
         (LEGACY, "bootstrap"): "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_",
@@ -136,7 +217,7 @@ class ApprovalTests(unittest.TestCase):
                 approval(SHA, SHA, "bootstrap", "AUTHORIZE_FIRST_PRIVATE_READONLY_GHCR_" + SHA, package)
 
 
-class RepoViewTests(unittest.TestCase):
+class RepoViewTests(FirstPublication):
     def test_new_package_bootstrap_and_publish(self):
         for package in (PLANNER, BRIDGE):
             other = BRIDGE if package == PLANNER else PLANNER
@@ -218,7 +299,7 @@ class FakeInventory:
         return R(self.packages)
 
 
-class LocalInventoryTests(unittest.TestCase):
+class LocalInventoryTests(FirstPublication):
     def test_new_package_absent_or_private(self):
         self.assertEqual(inventory.observe(TOKEN, FakeInventory(), PLANNER), "absent")
         self.assertEqual(inventory.observe(TOKEN, FakeInventory({PLANNER: "private"}), PLANNER), "private")
@@ -282,7 +363,7 @@ def verify(document, package, observations, mode="bootstrap"):
         trusted_issuers={KEY_ID: PUBLIC}, now=NOW, package=package)
 
 
-class EvidenceBindingTests(unittest.TestCase):
+class EvidenceBindingTests(FirstPublication):
     def test_issued_evidence_names_its_package_and_verifies_for_it(self):
         for package in (PLANNER, BRIDGE, LEGACY):
             with self.subTest(package=package):
@@ -427,7 +508,7 @@ def run_cli(argv, env, opener):
     return code, out.getvalue(), err.getvalue()
 
 
-class ChallengeAndAfterPackageTests(unittest.TestCase):
+class ChallengeAndAfterPackageTests(FirstPublication):
     def test_challenge_evaluates_the_selected_package(self):
         for package in (PLANNER, BRIDGE):
             with self.subTest(package=package):

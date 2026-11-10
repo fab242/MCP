@@ -69,7 +69,7 @@ def challenge_run(**changes) -> v2.RunRecord:
 
 def observations(target=view.NOT_VISIBLE, **controls) -> dict:
     data = {name: view.PRIVATE for name in view.CONTROLS}
-    data.update({name: view.NOT_VISIBLE for name in view.PACKAGES
+    data.update({name: view.PRIVATE for name in view.PACKAGES
                  if name not in view.CONTROLS})
     data.update(controls)
     data[view.TARGET] = target

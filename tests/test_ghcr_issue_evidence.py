@@ -64,6 +64,9 @@ class FakeInventory:
         self.identity = identity or dict(owner)
         self.packages = [{"name": name, "package_type": "container", "visibility": "private",
                           "owner": owner} for name in sorted(inventory.PRIVATE_CONTROLS)]
+        # Planner and bridge are published and private (established) since U2b-4d.
+        self.packages += [{"name": name, "package_type": "container", "visibility": "private",
+                           "owner": owner} for name in ("mcp-release-bridge", "mcp-update-planner")]
         if target:
             self.packages.append({"name": inventory.TARGET, "package_type": "container",
                                   "visibility": target, "owner": owner})
@@ -234,7 +237,7 @@ class EndToEndTests(unittest.TestCase):
             url = request.full_url
             if url.startswith(pkg):
                 name = url[len(pkg):]
-                if name == view.TARGET or name.startswith("mcp-"):
+                if name == view.TARGET:
                     raise HTTPError(url, 404, "nf", {}, io.BytesIO(b"{}"))
                 return InvResponse({"name": name, "package_type": "container",
                                     "visibility": "private", "owner": {"login": "fab242"}})

@@ -64,7 +64,7 @@ class FakeGitHub:
 
     def __init__(self, target="404", **overrides):
         self.states = {name: "private" for name in view.CONTROLS}
-        self.states.update({name: "404" for name in view.PACKAGES if name not in view.CONTROLS})
+        self.states.update({name: "private" for name in view.PACKAGES if name not in view.CONTROLS})
         self.states[view.TARGET] = target
         self.states.update({k.replace("_", "-"): v for k, v in overrides.items()})
         self.calls = []

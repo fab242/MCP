@@ -27,7 +27,9 @@ def package(name, visibility="private", owner=None, package_type="container"):
 
 
 def controls(*extra):
-    return [package(name) for name in sorted(inventory.PRIVATE_CONTROLS)] + list(extra)
+    # Planner and bridge are published and private (established) since U2b-4d.
+    names = sorted(inventory.PRIVATE_CONTROLS) + ["mcp-release-bridge", "mcp-update-planner"]
+    return [package(name) for name in names] + list(extra)
 
 
 def packages_page(page):
@@ -138,7 +140,7 @@ class LocalInventoryTests(unittest.TestCase):
                 self.assert_denied(checking(controls(record)), "INVALID_INVENTORY")
 
     def test_late_target_requires_full_pagination(self):
-        first = controls(*(package("filler-" + str(i)) for i in range(98)))
+        first = controls(*(package("filler-" + str(i)) for i in range(96)))
         self.assertEqual(len(first), 100)
         fake = checking(Response(first, {"Link": link(2) + ", " + link(2, "last")}),
                         [package(inventory.TARGET)])
@@ -151,13 +153,13 @@ class LocalInventoryTests(unittest.TestCase):
         self.assert_denied(fake, "INVALID_PAGINATION")
 
     def test_full_last_page_without_confirmed_end_denied(self):
-        first = controls(*(package("one-" + str(i)) for i in range(98)))
+        first = controls(*(package("one-" + str(i)) for i in range(96)))
         all_pages = [first] + [[package(f"p{p}-{i}") for i in range(100)]
                                for p in range(2, inventory.MAX_PAGES + 1)]
         self.assert_denied(checking(*all_pages), "PAGINATION_BOUND")
 
     def test_invalid_next_link_is_never_followed(self):
-        first = controls(*(package("filler-" + str(i)) for i in range(98)))
+        first = controls(*(package("filler-" + str(i)) for i in range(96)))
         bad_links = [
             '<https://evil.invalid/user/packages?package_type=container&per_page=100&page=2>; rel="next"',
             '<http://api.github.com/user/packages?package_type=container&per_page=100&page=2>; rel="next"',
@@ -183,7 +185,7 @@ class LocalInventoryTests(unittest.TestCase):
                 self.assert_denied(checking(body), code)
 
     def test_duplicate_across_pages_is_denied(self):
-        first = controls(*(package("filler-" + str(i)) for i in range(98)))
+        first = controls(*(package("filler-" + str(i)) for i in range(96)))
         self.assert_denied(checking(first, [package("filler-0")]), "INVALID_INVENTORY")
 
     def test_all_http_errors_are_fail_closed_with_sanitized_diagnostics(self):
