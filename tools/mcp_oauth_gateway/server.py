@@ -10,7 +10,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
-from .core import (UPSTREAM_HOST, UPSTREAM_URL, AuthorizeError, Gateway, OAuthError)
+from .core import (MCP_PATH, PLANNER_PATH, PLANNER_UPSTREAM_HOST, PLANNER_UPSTREAM_URL,
+                   UPSTREAM_HOST, UPSTREAM_URL, AuthorizeError, Gateway, OAuthError)
 
 MAX_FORM_BODY = 8 * 1024
 MAX_MCP_BODY = 64 * 1024
@@ -53,7 +54,9 @@ def _single(pairs) -> dict:
 
 
 def make_handler(gateway: Gateway, *, upstream_url: str = UPSTREAM_URL,
-                 upstream_host: str = UPSTREAM_HOST, opener=None):
+                 upstream_host: str = UPSTREAM_HOST,
+                 planner_url: str = PLANNER_UPSTREAM_URL,
+                 planner_host: str = PLANNER_UPSTREAM_HOST, opener=None):
     opener = opener or upstream_opener()
     public_host = gateway.config.public_host
 
@@ -140,15 +143,23 @@ def make_handler(gateway: Gateway, *, upstream_url: str = UPSTREAM_URL,
             parts = urlsplit(self.path)
             path, method = parts.path, self.command
             try:
-                if path == "/mcp":
+                if path == MCP_PATH:
                     if method not in ("POST", "GET", "DELETE"):
                         return self._text(405, "Method Not Allowed")
-                    return self._mcp()
+                    return self._mcp(gateway.config.resource, upstream_url, upstream_host)
+                if path == PLANNER_PATH and gateway.config.planner_enabled:
+                    if method not in ("POST", "GET", "DELETE"):
+                        return self._text(405, "Method Not Allowed")
+                    return self._mcp(gateway.config.planner_resource, planner_url, planner_host)
                 if parts.query and path != "/authorize":
                     raise BadRequest(400, "unexpected query")
                 if method == "GET" and path in ("/.well-known/oauth-protected-resource",
                                                 "/.well-known/oauth-protected-resource/mcp"):
                     return self._json(200, gateway.protected_resource_metadata())
+                if (method == "GET" and gateway.config.planner_enabled
+                        and path == "/.well-known/oauth-protected-resource" + PLANNER_PATH):
+                    return self._json(200, gateway.protected_resource_metadata(
+                        gateway.config.planner_resource))
                 if method == "GET" and path == "/.well-known/oauth-authorization-server":
                     return self._json(200, gateway.authorization_server_metadata())
                 if method == "POST" and path == "/register":
@@ -196,19 +207,20 @@ def make_handler(gateway: Gateway, *, upstream_url: str = UPSTREAM_URL,
                 status = 429 if exc.error == "temporarily_unavailable" else 401
                 return self._html(status, gateway.consent_page(request, params, exc.description))
 
-        def _mcp(self):
-            problem = gateway.check_access(self.headers.get("Authorization"))
+        def _mcp(self, resource: str, target_url: str, target_host: str):
+            problem = gateway.check_access(self.headers.get("Authorization"), resource)
             if problem is not None:
                 return self._json(401, {"error": problem or "invalid_request"},
-                                  (("WWW-Authenticate", gateway.www_authenticate(problem or None)),))
+                                  (("WWW-Authenticate",
+                                    gateway.www_authenticate(problem or None, resource)),))
             body = self._body(MAX_MCP_BODY) if self.command == "POST" else None
-            request = urllib.request.Request(upstream_url, data=body, method=self.command)
+            request = urllib.request.Request(target_url, data=body, method=self.command)
             for name in _FORWARD_REQUEST_HEADERS:
                 value = self.headers.get(name)
                 if value is not None:
                     request.add_header(name.title(), value)
-            request.add_header("Host", upstream_host)
-            request.add_header("Authorization", "Bearer " + gateway.config.upstream_token)
+            request.add_header("Host", target_host)
+            request.add_header("Authorization", "Bearer " + gateway.upstream_token_for(resource))
             try:
                 response = opener.open(request, timeout=UPSTREAM_TIMEOUT)
             except urllib.error.HTTPError as exc:

@@ -39,6 +39,12 @@ MAX_REFRESH_ROWS = 512
 MIN_PASSPHRASE_CHARS = 16
 UPSTREAM_URL = "http://unraid-readonly-mcp:3000/mcp"
 UPSTREAM_HOST = "unraid-readonly-mcp:3000"
+# Second protected resource (U2c): the read-only update planner. Fixed constants,
+# never configurable; the resource is enabled only when PLANNER_MCP_TOKEN is set.
+MCP_PATH = "/mcp"
+PLANNER_PATH = "/planner/mcp"
+PLANNER_UPSTREAM_URL = "http://mcp-update-planner:3000/mcp"
+PLANNER_UPSTREAM_HOST = "mcp-update-planner:3000"
 _KEY_DOMAIN = b"mcp-oauth-gateway/v1/"
 _B64URL = re.compile(r"[A-Za-z0-9_-]+\Z")
 _PKCE_CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43,128}\Z")
@@ -138,10 +144,24 @@ class Config:
     upstream_token: str
     listen_host: str = "127.0.0.1"
     listen_port: int = 8080
+    planner_token: str = ""
 
     @property
     def resource(self) -> str:
-        return self.public_base + "/mcp"
+        return self.public_base + MCP_PATH
+
+    @property
+    def planner_resource(self) -> str:
+        return self.public_base + PLANNER_PATH
+
+    @property
+    def planner_enabled(self) -> bool:
+        return bool(self.planner_token)
+
+    @property
+    def resources(self) -> tuple:
+        """Resource URLs this gateway serves; a token is valid for exactly one."""
+        return (self.resource, self.planner_resource) if self.planner_enabled else (self.resource,)
 
     @property
     def public_host(self) -> str:
@@ -185,8 +205,14 @@ def load_config(env=None) -> Config:
         raise ConfigError("OAUTH_LISTEN_PORT invalid") from None
     if not 1024 <= port <= 65535:
         raise ConfigError("OAUTH_LISTEN_PORT must be 1024-65535")
+    planner_token = env.get("PLANNER_MCP_TOKEN", "")
+    if planner_token:
+        if (len(planner_token.encode("utf-8")) < 32 or " " in planner_token
+                or not planner_token.isascii() or not planner_token.isprintable()
+                or hmac.compare_digest(planner_token.encode("utf-8"), token.encode("utf-8"))):
+            raise ConfigError("PLANNER_MCP_TOKEN must have at least 32 bytes and differ from the unraid token")
     return Config(_public_base(env.get("OAUTH_PUBLIC_BASE_URL", "")), key, stored,
-                  state_db, token, host, port)
+                  state_db, token, host, port, planner_token)
 
 
 # --- refresh token store ------------------------------------------------------
@@ -302,8 +328,19 @@ class Gateway:
     def resource_metadata_url(self) -> str:
         return self.config.public_base + "/.well-known/oauth-protected-resource"
 
-    def protected_resource_metadata(self) -> dict:
-        return {"resource": self.config.resource,
+    def _resource(self, resource: str | None) -> str:
+        resource = self.config.resource if resource is None else resource
+        if resource not in self.config.resources:
+            raise ValueError("unknown resource")
+        return resource
+
+    def metadata_url_for(self, resource: str | None = None) -> str:
+        resource = self._resource(resource)
+        suffix = "" if resource == self.config.resource else PLANNER_PATH
+        return self.config.public_base + "/.well-known/oauth-protected-resource" + suffix
+
+    def protected_resource_metadata(self, resource: str | None = None) -> dict:
+        return {"resource": self._resource(resource),
                 "authorization_servers": [self.config.public_base],
                 "bearer_methods_supported": ["header"],
                 "scopes_supported": [SCOPE]}
@@ -321,8 +358,8 @@ class Gateway:
                 "scopes_supported": [SCOPE],
                 "authorization_response_iss_parameter_supported": True}
 
-    def www_authenticate(self, error: str | None = None) -> str:
-        value = 'Bearer resource_metadata="%s", scope="%s"' % (self.resource_metadata_url, SCOPE)
+    def www_authenticate(self, error: str | None = None, resource: str | None = None) -> str:
+        value = 'Bearer resource_metadata="%s", scope="%s"' % (self.metadata_url_for(resource), SCOPE)
         if error:
             value += ', error="%s"' % error
         return value
@@ -392,7 +429,7 @@ class Gateway:
         if not set(scope.split()) <= {SCOPE}:
             raise fail("invalid_scope", "only %s is available" % SCOPE)
         resource = params.get("resource") or self.config.resource
-        if resource != self.config.resource:
+        if resource not in self.config.resources:
             raise fail("invalid_target", "unknown resource")
         return AuthRequest(params["client_id"], redirect, challenge, SCOPE, resource, state)
 
@@ -444,6 +481,9 @@ class Gateway:
             if k in ("client_id", "redirect_uri", "response_type", "code_challenge",
                      "code_challenge_method", "scope", "resource", "state") and isinstance(v, str))
         target = html.escape(urlsplit(request.redirect_uri).hostname or "")
+        what = ("den Update-Planer (Release- und Versionsdaten)"
+                if request.resource == self.config.planner_resource and self.config.planner_enabled
+                else "den Unraid-MCP (Version, Container- und Netzwerkliste)")
         message = '<p class="err">%s</p>' % html.escape(error) if error else ""
         return ("<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -452,13 +492,13 @@ class Gateway:
                 "input[type=password]{width:100%%;padding:.6rem;font-size:1rem;box-sizing:border-box}"
                 "button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}.err{color:#b00020}"
                 "</style></head><body><h1>Zugriff freigeben</h1>"
-                "<p><strong>%s</strong> möchte <strong>nur lesend</strong> auf den Unraid-MCP "
-                "zugreifen (Version, Container- und Netzwerkliste).</p>%s"
+                "<p><strong>%s</strong> möchte <strong>nur lesend</strong> auf %s "
+                "zugreifen.</p>%s"
                 "<form method=\"post\" action=\"/authorize\">%s"
                 "<label for=\"p\">Freigabe-Passphrase</label>"
                 "<input id=\"p\" type=\"password\" name=\"passphrase\" autocomplete=\"current-password\" required autofocus>"
                 "<button type=\"submit\">Freigeben</button></form></body></html>"
-                % (target, message, hidden))
+                % (target, what, message, hidden))
 
     # token ----------------------------------------------------------------
     def token(self, form: dict) -> dict:
@@ -487,6 +527,11 @@ class Gateway:
             return self._issue(family, client_id, record["scope"], resource, now)
         if grant == "refresh_token":
             family, scope, resource = self._store.rotate(form.get("refresh_token"), client_id, now)
+            if resource not in self.config.resources:
+                raise OAuthError("invalid_target", "unknown resource")
+            requested_resource = form.get("resource")
+            if requested_resource and requested_resource != resource:
+                raise OAuthError("invalid_target", "resource mismatch")
             requested = form.get("scope")
             if requested and not set(requested.split()) <= set(scope.split()):
                 raise OAuthError("invalid_scope", "scope exceeds grant")
@@ -501,9 +546,23 @@ class Gateway:
         return {"access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL,
                 "refresh_token": refresh, "scope": scope}
 
+    def upstream_token_for(self, resource: str) -> str:
+        """Upstream bearer of exactly this resource; never the other one's."""
+        if resource == self.config.resource:
+            return self.config.upstream_token
+        if resource == self.config.planner_resource and self.config.planner_enabled:
+            return self.config.planner_token
+        raise ValueError("unknown resource")
+
     # resource access ------------------------------------------------------
-    def check_access(self, authorization) -> str | None:
-        """Return None if authorized, else an RFC 6750 error code ('' = no token)."""
+    def check_access(self, authorization, resource: str | None = None) -> str | None:
+        """Return None if authorized, else an RFC 6750 error code ('' = no token).
+
+        A token is valid only for the resource it was issued for (``aud``).
+        """
+        resource = self.config.resource if resource is None else resource
+        if resource not in self.config.resources:
+            return "invalid_token"
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
             return ""
         payload = self._verify("a", authorization[7:].strip())
@@ -512,6 +571,6 @@ class Gateway:
         exp = payload.get("exp")
         if not isinstance(exp, int) or exp <= self._t():
             return "invalid_token"
-        if payload.get("aud") != self.config.resource or SCOPE not in str(payload.get("scope")).split():
+        if payload.get("aud") != resource or SCOPE not in str(payload.get("scope")).split():
             return "invalid_token"
         return None
