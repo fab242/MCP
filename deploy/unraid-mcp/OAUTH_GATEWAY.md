@@ -41,8 +41,24 @@ claude.ai ──HTTPS──▶ Tailscale Funnel ──▶ mcp-oauth-gateway (127
 | `OAUTH_STATE_DB` | absolute path of the refresh-token SQLite file (writable volume) |
 | `UNRAID_READONLY_MCP_TOKEN` | the existing upstream bearer of the read-only MCP |
 | `OAUTH_LISTEN_HOST` / `OAUTH_LISTEN_PORT` | default `127.0.0.1` / `8080` |
+| `PLANNER_MCP_TOKEN` | optional; enables the second resource `/planner/mcp` (see below); at least 32 bytes, must differ from `UNRAID_READONLY_MCP_TOKEN` |
 
 Start command: `python -m tools.mcp_oauth_gateway serve`.
+
+## Second resource: update planner (`/planner/mcp`, since U2c)
+
+The gateway serves up to two protected resources, each with its own audience, metadata and upstream:
+
+| Resource | Upstream (fixed constant) | Upstream bearer |
+| --- | --- | --- |
+| `<base>/mcp` | `http://unraid-readonly-mcp:3000/mcp` | `UNRAID_READONLY_MCP_TOKEN` |
+| `<base>/planner/mcp` | `http://mcp-update-planner:3000/mcp` | `PLANNER_MCP_TOKEN` |
+
+- `/planner/mcp` exists only when `PLANNER_MCP_TOKEN` is set; otherwise it answers 404 and the existing deployment behaves exactly as before.
+- Access tokens carry `aud` = the resource URL and are valid for that resource only. A token for one resource is rejected at the other (401). The `resource` parameter of authorize/token must name an enabled resource (`invalid_target` otherwise); without it the default is `/mcp`. Refresh tokens keep their resource.
+- Metadata: `/.well-known/oauth-protected-resource` (and `/mcp`) for the Unraid MCP, `/.well-known/oauth-protected-resource/planner/mcp` for the planner. `WWW-Authenticate` points to the metadata of the requested resource.
+- The upstream bearer of one resource is never sent to the other. One approval (passphrase) covers exactly one resource, so each connector (claude.ai, ChatGPT) is approved separately.
+- Connector URL for the planner: `https://<host>/planner/mcp`. Updating the running gateway (new source, `PLANNER_MCP_TOKEN` in `gateway.env`, restart) is a separate live step (U2e).
 
 ## Rollback
 
