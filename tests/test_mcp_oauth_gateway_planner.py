@@ -95,7 +95,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.planner_resource, PLANNER)
 
     def test_planner_token_validation(self):
-        for bad in ("short", "p" * 31, "p" * 20 + " " + "p" * 20, "p" * 40 + "\n", UNRAID_TOKEN):
+        for bad in ("short", "p" * 31, "p" * 20 + " " + "p" * 20, "p" * 40 + "\n",
+                    "p" * 20 + "\t" + "p" * 20, "p" * 40 + "\u00e4", UNRAID_TOKEN):
             with self.subTest(token=bad[:8]), self.assertRaises(ConfigError):
                 load_config(env(PLANNER_MCP_TOKEN=bad))
 
@@ -183,6 +184,34 @@ class AudienceBindingTests(Case):
         auth = "Bearer " + refreshed["access_token"]
         self.assertIsNone(self.gw.check_access(auth, PLANNER))
         self.assertEqual(self.gw.check_access(auth, MCP), "invalid_token")
+
+    def test_refresh_after_the_resource_was_disabled_is_denied(self):
+        cid, tokens = self.issue(PLANNER)
+        off = load_config(env(False, OAUTH_STATE_DB=self.tmp.name + "/state.sqlite3"))
+        gw = Gateway(off, now=lambda: 1_800_000_000.0)
+        with self.assertRaises(OAuthError) as ctx:
+            gw.token({"grant_type": "refresh_token", "client_id": cid,
+                      "refresh_token": tokens["refresh_token"]})
+        self.assertEqual(ctx.exception.error, "invalid_target")
+
+    def test_refresh_with_a_different_resource_is_denied(self):
+        cid, tokens = self.issue(PLANNER)
+        with self.assertRaises(OAuthError) as ctx:
+            self.gw.token({"grant_type": "refresh_token", "client_id": cid,
+                           "refresh_token": tokens["refresh_token"], "resource": MCP})
+        self.assertEqual(ctx.exception.error, "invalid_target")
+
+    def test_refresh_with_the_same_resource_works(self):
+        cid, tokens = self.issue(PLANNER)
+        out = self.gw.token({"grant_type": "refresh_token", "client_id": cid,
+                             "refresh_token": tokens["refresh_token"], "resource": PLANNER})
+        self.assertIsNone(self.gw.check_access("Bearer " + out["access_token"], PLANNER))
+
+    def test_empty_resource_defaults_to_the_unraid_mcp(self):
+        cid = self.client()
+        _, challenge = pkce()
+        params = self.params(cid, challenge, "")
+        self.assertEqual(self.gw.validate_authorize(params).resource, MCP)
 
     def test_upstream_bearers_are_never_mixed(self):
         self.assertEqual(self.gw.upstream_token_for(MCP), UNRAID_TOKEN)
@@ -320,6 +349,14 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.unraid.seen, [])
         self.assertEqual(self.plan.seen, [])
 
+    def test_trailing_slash_and_query_do_not_reach_the_planner(self):
+        token = self.access_token(PLANNER)
+        self.assertEqual(self.call("POST", "/planner/mcp/", b"{}",
+                                   {"Authorization": "Bearer " + token})[0], 404)
+        self.assertEqual(self.plan.seen, [])
+        self.rpc("/planner/mcp?x=1", token)
+        self.assertEqual(self.plan.seen[-1]["path"], "/mcp")
+
     def test_planner_path_rules(self):
         self.assertEqual(self.call("PUT", "/planner/mcp", b"{}")[0], 405)
         self.assertEqual(self.call("GET", "/planner")[0], 404)
@@ -343,6 +380,7 @@ class DisabledEndToEndTests(EndToEndTests):
     test_planner_flow_reaches_only_the_planner_with_its_own_bearer = None
     test_tokens_do_not_cross_over = None
     test_planner_path_rules = None
+    test_trailing_slash_and_query_do_not_reach_the_planner = None
 
     def test_unraid_flow_is_unchanged_and_does_not_see_the_planner_bearer(self):
         token = self.access_token(MCP)

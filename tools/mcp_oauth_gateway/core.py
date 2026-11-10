@@ -207,7 +207,8 @@ def load_config(env=None) -> Config:
         raise ConfigError("OAUTH_LISTEN_PORT must be 1024-65535")
     planner_token = env.get("PLANNER_MCP_TOKEN", "")
     if planner_token:
-        if (len(planner_token.encode("utf-8")) < 32 or any(c in planner_token for c in "\r\n ")
+        if (len(planner_token.encode("utf-8")) < 32 or " " in planner_token
+                or not planner_token.isascii() or not planner_token.isprintable()
                 or hmac.compare_digest(planner_token.encode("utf-8"), token.encode("utf-8"))):
             raise ConfigError("PLANNER_MCP_TOKEN must have at least 32 bytes and differ from the unraid token")
     return Config(_public_base(env.get("OAUTH_PUBLIC_BASE_URL", "")), key, stored,
@@ -526,6 +527,11 @@ class Gateway:
             return self._issue(family, client_id, record["scope"], resource, now)
         if grant == "refresh_token":
             family, scope, resource = self._store.rotate(form.get("refresh_token"), client_id, now)
+            if resource not in self.config.resources:
+                raise OAuthError("invalid_target", "unknown resource")
+            requested_resource = form.get("resource")
+            if requested_resource and requested_resource != resource:
+                raise OAuthError("invalid_target", "resource mismatch")
             requested = form.get("scope")
             if requested and not set(requested.split()) <= set(scope.split()):
                 raise OAuthError("invalid_scope", "scope exceeds grant")
