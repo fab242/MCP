@@ -226,7 +226,7 @@ class ObserveTests(unittest.TestCase):
 class EvaluateTests(unittest.TestCase):
     def obs(self, target=view.NOT_VISIBLE, **controls):
         data = {name: view.PRIVATE for name in view.CONTROLS}
-        data.update({name: view.NOT_VISIBLE for name in view.PACKAGES
+        data.update({name: view.PRIVATE for name in view.PACKAGES
                      if name not in view.CONTROLS})
         data.update(controls)
         data[view.TARGET] = target

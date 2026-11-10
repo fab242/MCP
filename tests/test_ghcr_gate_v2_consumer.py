@@ -130,7 +130,7 @@ class FakeGitHub:
         self.p = p or p_json()
         self.listing = listing if listing is not None else [self.q]
         self.packages = {name: "private" for name in view.CONTROLS}
-        self.packages.update({name: "404" for name in view.PACKAGES
+        self.packages.update({name: "private" for name in view.PACKAGES
                               if name not in view.CONTROLS})
         self.packages[view.TARGET] = target
         self.packages.update(packages or {})

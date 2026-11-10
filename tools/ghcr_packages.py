@@ -61,7 +61,7 @@ _TABLE = {
         lock="deploy/unraid-mcp/requirements.docker-only.lock",
         confirm_first="AUTHORIZE_FIRST_PRIVATE_UPDATE_PLANNER_GHCR_",
         confirm_publish="AUTHORIZE_PRIVATE_UPDATE_PLANNER_GHCR_",
-        established=False,
+        established=True,
         static_check="tools.check_planner_bridge_dockerfiles"),
     "mcp-release-bridge": Package(
         name="mcp-release-bridge",
@@ -69,7 +69,7 @@ _TABLE = {
         lock="requirements-bridge.lock",
         confirm_first="AUTHORIZE_FIRST_PRIVATE_RELEASE_BRIDGE_GHCR_",
         confirm_publish="AUTHORIZE_PRIVATE_RELEASE_BRIDGE_GHCR_",
-        established=False,
+        established=True,
         static_check="tools.check_planner_bridge_dockerfiles"),
 }
 PACKAGES: Mapping[str, Package] = MappingProxyType(_TABLE)

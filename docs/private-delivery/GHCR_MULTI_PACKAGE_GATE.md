@@ -31,3 +31,11 @@ Für die neuen Pakete läuft vor dem Push `tools.check_planner_bridge_dockerfile
 ## Bekannte Grenzen
 - Die Challenge ist nicht paketgebunden (der Run-Datensatz kennt die Inputs nicht); die Bindung erfolgt über die signierte Evidenz, den erwarteten Paketnamen im Verbraucher und die Bestätigung.
 - Bibliotheksfunktionen haben aus Kompatibilitätsgründen den Default `unraid-readonly-mcp`; das Gate-CLI verlangt `--package` immer ausdrücklich (Test `test_every_gate_call_passes_the_package_from_step_env`).
+
+## Etablierte Pakete (U2b-4d, 2026-11-10)
+Alle drei Pakete sind veröffentlicht und privat und in `tools/ghcr_packages.py` als `established` geführt:
+- `unraid-readonly-mcp` (bestehend)
+- `mcp-update-planner` – erstveröffentlicht 2026-11-10, Digest `sha256:d10c7b2bd02a01f55297c87f1467f31b9ced73c9c31022008add1974b36525f3`
+- `mcp-release-bridge` – erstveröffentlicht 2026-11-10, Digest `sha256:9dbc29b45ed247416decdf6caaaec6d5622ed06cb79cc70a393a7a9fd5ee0d9c`
+
+Folgen: Jeder Gate-Lauf für ein Zielpaket verlangt, dass die beiden anderen PRIVATE sichtbar sind (`ESTABLISHED_NOT_VISIBLE`), und die lokale Inventur des Issuers meldet `ESTABLISHED_PACKAGE_MISSING`, wenn eines fehlt. Ein `bootstrap` für ein bereits veröffentlichtes Paket wird abgelehnt (`TARGET_ALREADY_VISIBLE`); weitere Versionen laufen im Modus `publish`. Die Tests `FirstPublication` bilden den Zustand vor der Erstveröffentlichung nach, `EstablishedStateTests` den heutigen.
