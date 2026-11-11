@@ -1,0 +1,35 @@
+# Local Home Assistant app: one-shot update executor (U3). Not installed by a merge.
+# The owner's pin in the options is the installation approval; see docs/private-delivery/HA_EXECUTOR.md.
+name: "MCP Update Executor"
+version: "0.1.0"
+slug: "mcp_update_executor"
+description: "Installs one owner-pinned release (SHA-256 checked here, signature checked by the release bridge) into its fixed integration folder, then exits."
+arch:
+  - amd64
+  - aarch64
+startup: once
+boot: manual
+init: false
+host_network: false
+hassio_api: false
+homeassistant_api: false
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+options:
+  action: "check"
+  project: "Delivery"
+  version: ""
+  source_commit: ""
+  digest: ""
+  bridge_url: ""
+  bridge_token: ""
+schema:
+  action: "list(check|install|rollback)"
+  project: "list(Delivery)"
+  version: "str"
+  source_commit: "str"
+  digest: "str"
+  bridge_url: "str"
+  bridge_token: "password"

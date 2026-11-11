@@ -127,3 +127,12 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 
 **Status:** Vorschlag; U2–U5 jeweils mit eigener Freigabe.
 
+## U3 – HA-Ausführer als Einmal-App (11.11.2026)
+
+**Status:** PR; Merge, Live-Vorbereitung und Pilot jeweils mit eigener Freigabe.
+
+- Der HA-Ausführer ist eine lokale HA-App ohne eingehenden Port und ohne API-Zugriff, die genau einmal läuft.
+- Installationsfreigabe im Piloten: Pin des Eigentümers in den App-Optionen (HA-Oberfläche) statt Gateway-Passphrase.
+- Asset-Weg: über die Bridge und einen schmalen LAN-Weiterleiter; Integrität über den SHA-256-Pin, nicht über den Transport.
+- Delivery wird aus der HACS-Verwaltung gelöst (P2 lehnt `existing_manager: hacs` ab; HACS sieht private Releases nicht).
+- Kein automatischer HA-Neustart durch den Ausführer.
