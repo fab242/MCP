@@ -4,6 +4,7 @@
 
 Ziel: **einheitlicher Update-Weg Git → HA/Unraid** für ChatGPT und Claude (Plan in `deploy/UPDATE_CHANNELS_U0.md`). Jede Stufe mit eigener Freigabe:
 
+0. **Stand 11.11.2026:** U2 (Planer live) und U5-Pilot (Delivery v0.13.3 signiert) sind erledigt. U3a (Code HA-Ausführer) liegt als PR vor. Danach je eigene Live-Freigabe: **U3b** (HA-Backup, Delivery aus HACS lösen ohne Dateien zu löschen, Weiterleiter und zweites Bridge-Client-Token auf Unraid, App nach `/addons/local`), **U3c** (Pilotlauf 0.13.3, HA-Neustart, Prüfung).
 1. **U2 – Planer nur lesend:** P1/P2 als lesende MCP-Werkzeuge hinter dem vorhandenen OAuth-Gateway; read-only MCP zusätzlich mit Image/Digest je Container (R3).
 2. **U3 – HA-Ausführer (Pull)**, Pilot Delivery: geprüftes Release-Asset nur in den freigegebenen Projektordner bzw. über Supervisor-App-API; Installationsfreigabe per Passphrase (R3 + HA-Live-Freigabe).
 3. **U4 – Unraid-Ausführer**, Pilot Flex Lyrics Aligner: getrennter Dienst, feste Container-Liste, nur exakte Digests, Rollback auf vorherigen Digest (R3 + Unraid-Live-Freigabe).
