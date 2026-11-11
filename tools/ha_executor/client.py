@@ -1,6 +1,7 @@
 """Read-only bridge client: two fixed GET paths, no proxy, no redirects, bounded reads."""
 from __future__ import annotations
 
+import http.client
 import json
 import re
 from urllib.error import HTTPError, URLError
@@ -29,7 +30,8 @@ def validate_base_url(url) -> str:
         port = parts.port
     except ValueError:
         raise ExecutorError("bridge_url_invalid") from None
-    if (parts.scheme != "http" or not parts.hostname or port is None or parts.username is not None
+    if (parts.scheme != "http" or not parts.hostname or not port or parts.username is not None
+            or not re.fullmatch(r"[A-Za-z0-9.-]{1,100}", parts.hostname)
             or parts.password is not None or parts.query or parts.fragment
             or parts.path not in ("", "/")):
         raise ExecutorError("bridge_url_invalid")
@@ -55,7 +57,7 @@ class BridgeClient:
                 data = response.read(limit + 1)
         except HTTPError as exc:
             raise ExecutorError("bridge_forbidden" if exc.code == 403 else "bridge_unavailable") from None
-        except (URLError, OSError, ValueError):
+        except (URLError, OSError, ValueError, http.client.HTTPException):
             raise ExecutorError("bridge_unavailable") from None
         if len(data) > limit:
             raise ExecutorError("bridge_response_too_large")
@@ -66,7 +68,7 @@ class BridgeClient:
             raise ExecutorError("invalid_pin")
         try:
             doc = json.loads(self._get("/v1/projects/%s/candidate" % project, MAX_JSON))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ExecutorError("bridge_unavailable") from None
         if type(doc) is not dict or type(doc.get("candidate")) is not dict:
             raise ExecutorError("bridge_unavailable")

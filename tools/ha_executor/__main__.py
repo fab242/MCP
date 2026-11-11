@@ -39,11 +39,10 @@ def load_options(path: str) -> dict:
 def read_host_version(config_root: str) -> str:
     path = os.path.join(config_root, ".HA_VERSION")
     try:
-        if os.path.islink(path):
-            raise ExecutorError("host_version_invalid")
-        with open(path, encoding="utf-8") as handle:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as handle:
             return handle.read(64).strip()
-    except OSError:
+    except (OSError, ValueError):
         raise ExecutorError("host_version_invalid") from None
 
 
@@ -57,8 +56,7 @@ def run(options: dict, config_root: str, *, client_factory=BridgeClient) -> dict
         return dict(core.rollback(config_root, options["project"]), restart_required=True)
     pin = Pin(options["project"], options["version"], options["source_commit"], options["digest"])
     client = client_factory(options["bridge_url"], options["bridge_token"])
-    activation = core.check_candidate(client.candidate(pin.project_id), pin,
-                                      read_host_version(config_root))
+    core.check_candidate(client.candidate(pin.project_id), pin, read_host_version(config_root))
     files = core.verify_archive(client.artifact(pin.project_id, pin.version), pin)
     if action == "check":
         difference = core.inspect(config_root, pin, files)
@@ -66,8 +64,8 @@ def run(options: dict, config_root: str, *, client_factory=BridgeClient) -> dict
                 "changed": difference["changed"], "added": difference["added"],
                 "removed": difference["removed"], "files": len(files)}
     outcome = core.install(config_root, pin, files)
-    outcome["restart_required"] = (activation["restart_required"]
-                                   and outcome["result"] == "INSTALLED")
+    # Always after a change: the candidate's own flag travels unauthenticated over the LAN.
+    outcome["restart_required"] = outcome["result"] == "INSTALLED"
     return outcome
 
 
@@ -77,8 +75,11 @@ def main(argv=None) -> int:
     base = {"executor_schema": 1}
     try:
         options = load_options(options_path)
-        base.update(action=options["action"], project=options["project"],
-                    version=options["version"])
+        # Echo only values from fixed sets, so a secret typed into the wrong field is never printed.
+        if options["action"] in ("check", "install", "rollback"):
+            base["action"] = options["action"]
+        if options["project"] in core.TARGETS:
+            base["project"] = options["project"]
         base.update(run(options, config_root))
         code = 0
     except ExecutorError as exc:

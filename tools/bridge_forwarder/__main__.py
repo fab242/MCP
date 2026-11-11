@@ -26,8 +26,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-MAX_BODY = 64 * 1024 * 1024
+MAX_BODY = 8 * 1024 * 1024  # the executor accepts no larger archive
 MAX_CONCURRENT = 4
+MAX_CONNECTIONS = 16
 ROUTE = re.compile(r"/v1/projects/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/"
                    r"(candidate|releases/[0-9]+\.[0-9]+\.[0-9]+/artifact)\Z")
 BEARER = re.compile(r"Bearer [A-Za-z0-9._~+/=-]{20,512}\Z")
@@ -69,10 +70,30 @@ def build_server(config: dict, *, host: str = "0.0.0.0", opener=None, log=_log):
     opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
     slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 
+    connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def process_request(self, request, client_address):
+            if not connections.acquire(blocking=False):
+                return self.shutdown_request(request)  # too many open connections
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                connections.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                connections.release()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "bridge-forwarder"
         sys_version = ""
-        timeout = 30
+        timeout = 10
 
         def log_message(self, *args):
             return
@@ -85,7 +106,8 @@ def build_server(config: dict, *, host: str = "0.0.0.0", opener=None, log=_log):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
             log("%s %s %d" % (self.command, getattr(self, "_kind", "-"), status))
 
         def do_GET(self):
@@ -124,8 +146,16 @@ def build_server(config: dict, *, host: str = "0.0.0.0", opener=None, log=_log):
             return self._reply(405, b'{"error":"method_not_allowed"}')
 
         do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _refuse
+        do_TRACE = do_CONNECT = _refuse
 
-    return ThreadingHTTPServer((host, config["listen_port"]), Handler)
+        def send_error(self, code, message=None, explain=None):
+            # Malformed or unknown requests: fixed reply instead of the stdlib HTML page.
+            try:
+                self._reply(400, b'{"error":"bad_request"}')
+            except OSError:
+                pass
+
+    return Server((host, config["listen_port"]), Handler)
 
 
 def main() -> int:

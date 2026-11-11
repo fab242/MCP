@@ -46,9 +46,18 @@ installiert nichts.
 - **Feste Ziele.** Die Projektliste steht im Code (`core.TARGETS`). Geschrieben wird nur unter
   `custom_components/<domain>` und `.mcp-update/`; Symlinks in diesen Pfaden führen zum Abbruch.
 - **Tausch in zwei Umbenennungen** auf demselben Dateisystem. Scheitert die zweite, wird der alte
-  Ordner zurückgestellt. Der Zustand wird vor dem Tausch geschrieben. Es bleiben die letzten drei
-  Sicherungen.
-- **Kein Neustart.** Den HA-Neustart löst der Eigentümer selbst aus.
+  Ordner zurückgestellt. Vor dem Tausch wird die neue Sicherung als `pending` vermerkt, der bisherige
+  Rücknahmepunkt bleibt dabei erhalten. Bricht ein Lauf zwischen den Umbenennungen ab, verweigert
+  der nächste `install` (`interrupted_install_run_rollback`); `rollback` stellt den alten Ordner zurück.
+- **Löschen nur echter Ordner.** Staging und Sicherungen werden nur entfernt, wenn sie echte
+  Verzeichnisse mit dem strengen Namensmuster sind; Symlinks werden nie verfolgt. Aufräumen ist
+  nachrangig und lässt einen gelungenen Tausch nie scheitern. Es bleiben je die letzten drei
+  Sicherungen und die letzten drei bei einer Rücknahme ersetzten Ordner.
+- **Kein Neustart.** Den HA-Neustart löst der Eigentümer selbst aus; nach `INSTALLED` meldet die App
+  immer `restart_required: true`.
+- **Grenze:** Die Kandidatendaten kommen unverschlüsselt über das LAN. Ein Angreifer dort kann nicht
+  ändern, was installiert wird (Digest-Pin), könnte aber die Mindestversion von HA fälschen. Die
+  Signatur prüft die Bridge, nicht die App.
 - **Ausgabe:** genau eine JSON-Zeile mit festen Codes; das Token erscheint nie.
 
 ## Aktionen
@@ -67,7 +76,10 @@ Läuft im Netz-Namespace der Bridge (gepinntes Python-Image, Quellstand read-onl
 nichts die Bridge; ob der Bearer gilt, entscheidet die Bridge (eigener Client-Eintrag nur für
 `Delivery`).
 
-**Restrisiko:** HTTP im Heimnetz. Token und privater Code sind dort mitlesbar; eine Manipulation
+Höchstens 16 offene Verbindungen und 4 gleichzeitige Weiterleitungen, Antworten bis 8 MiB.
+
+**Restrisiko:** Ein Gerät im Heimnetz kann den Weiterleiter durch viele Verbindungen kurzzeitig
+blockieren (kein Schaden an Daten). HTTP im Heimnetz. Token und privater Code sind dort mitlesbar; eine Manipulation
 scheitert am Digest-Pin. Der Port wird nur an die LAN-Adresse von Unraid gebunden.
 
 ## Zusammenbau der App (U3b)
@@ -79,8 +91,9 @@ SHA-256-Vergleich.
 
 ## Tests
 
-`python -m unittest tests.test_ha_executor tests.test_bridge_forwarder` (35 Tests, nur temporäre
+`python -m unittest tests.test_ha_executor tests.test_bridge_forwarder` (43 Tests, nur temporäre
 Ordner und Loopback). Abgedeckt: bösartige Archive, falscher Digest, abweichender Kandidat,
-Abbruch mitten im Tausch, Symlinks, manipulierte Zustandsdatei, Rücknahme, Redirects und
-Übergrößen. Nicht belegt: echter Lauf in Home Assistant, Verhalten des Supervisors beim Bauen
+Abbruch mitten im Tausch und zwischen den Umbenennungen, Symlinks (auch in Staging und
+Sicherungen), manipulierte Zustandsdatei, Rücknahme, Redirects, Übergrößen, Verbindungsgrenze.
+Ein unabhängiges Review (11.11.2026) ist eingearbeitet. Nicht belegt: echter Lauf in Home Assistant, Verhalten des Supervisors beim Bauen
 und Einbinden, Weg über das LAN.

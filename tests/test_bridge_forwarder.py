@@ -76,10 +76,37 @@ class ForwarderTests(unittest.TestCase):
         status, body, headers = self.call("/v1/projects/Delivery/releases/0.13.3/artifact")
         self.assertEqual((status, body, headers["Content-Type"]),
                          (200, b"ZIPBYTES", "application/octet-stream"))
-        sent = {k.lower(): v for k, v in self.upstream.seen[0][1].items()}
-        self.assertEqual(sent["authorization"], TOKEN)
-        self.assertNotIn("cookie", sent)
-        self.assertNotIn("x-forwarded-for", sent)
+        self.assertEqual(len(self.upstream.seen), 2)
+        for _path, raw in self.upstream.seen:
+            sent = {k.lower(): v for k, v in raw.items()}
+            self.assertEqual(sent["authorization"], TOKEN)
+            self.assertLessEqual(set(sent), {"authorization", "host", "user-agent",
+                                             "accept-encoding", "connection"})
+
+    def test_connection_cap_drops_excess_clients_and_recovers(self):
+        import socket
+        self.start()
+        port = int(self.base.rsplit(":", 1)[1])
+        idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(forwarder.MAX_CONNECTIONS)]
+        try:
+            import time
+            time.sleep(0.3)
+            extra = socket.create_connection(("127.0.0.1", port))
+            extra.settimeout(5)
+            extra.sendall(b"GET /v1/projects/Delivery/candidate HTTP/1.0\r\nAuthorization: " +
+                          TOKEN.encode() + b"\r\n\r\n")
+            try:
+                answer = extra.recv(100)
+            except ConnectionError:
+                answer = b""
+            self.assertEqual(answer, b"")
+            extra.close()
+        finally:
+            for connection in idle:
+                connection.close()
+        import time
+        time.sleep(0.5)
+        self.assertEqual(self.call("/v1/projects/Delivery/candidate")[0], 200)
 
     def test_everything_else_never_reaches_the_bridge(self):
         self.start()
@@ -91,8 +118,14 @@ class ForwarderTests(unittest.TestCase):
             self.assertEqual(self.call(path)[0], 404, path)
         for bad in (None, "Basic abc", "Bearer short", "Bearer " + "t" * 40 + " x", "bearer " + "t" * 40):
             self.assertEqual(self.call("/v1/projects/Delivery/candidate", authorization=bad)[0], 401, bad)
-        for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
-            self.assertEqual(self.call("/v1/projects/Delivery/candidate", method=method)[0], 405, method)
+        for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"):
+            status, body, headers = self.call("/v1/projects/Delivery/candidate", method=method)
+            self.assertEqual((status, headers["Cache-Control"]), (405, "no-store"), method)
+            if method == "HEAD":
+                self.assertEqual(body, b"")
+        status, body, headers = self.call("/v1/projects/Delivery/candidate", method="BREW")
+        self.assertEqual((status, body, headers["Cache-Control"]),
+                         (400, b'{"error":"bad_request"}', "no-store"))
         self.assertEqual(self.upstream.seen, [])
         self.assertFalse(any("ttt" in line for line in self.log))
 

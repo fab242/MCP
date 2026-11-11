@@ -327,6 +327,99 @@ class InstallTests(unittest.TestCase):
                           ("no_backup", "state_invalid"))
         self.assertEqual(config.tree(), FILES)
 
+    def victim(self, config):
+        folder = os.path.join(config.root, "victim")
+        os.mkdir(folder)
+        put(os.path.join(folder, "precious.txt"), "keep")
+        return folder
+
+    def test_symlinked_staging_is_refused_and_its_target_untouched(self):
+        config = ConfigDir(self)
+        victim = self.victim(config)
+        os.makedirs(os.path.join(config.root, ".mcp-update", "staging"))
+        os.symlink(victim, os.path.join(config.root, ".mcp-update", "staging", "delivery"))
+        before = config.tree()
+        self.assertEqual(code_of(self, core.install, config.root, self.pin, self.files), "path_unsafe")
+        self.assertEqual(get(os.path.join(victim, "precious.txt")), "keep")
+        self.assertEqual(config.tree(), before)
+
+    def test_hostile_backup_entries_neither_break_install_nor_get_followed(self):
+        config = ConfigDir(self)
+        victim = self.victim(config)
+        root = os.path.join(config.root, ".mcp-update", "backup")
+        os.makedirs(root)
+        os.symlink(victim, os.path.join(root, "delivery-19600101T000000Z"))
+        put(os.path.join(root, "delivery-19600102T000000Z"), "a stray file")
+        os.symlink(victim, os.path.join(root, "delivery-0"))
+        for day in (3, 4, 5, 6):
+            os.mkdir(os.path.join(root, "delivery-1960010%dT000000Z" % day))
+        result = core.install(config.root, self.pin, self.files, clock=lambda: 0)
+        self.assertEqual(result["result"], "INSTALLED")
+        self.assertEqual(config.tree(), FILES)
+        self.assertEqual(get(os.path.join(victim, "precious.txt")), "keep")
+        self.assertTrue(os.path.islink(os.path.join(root, "delivery-19600101T000000Z")))
+        self.assertIn(result["backup"], os.listdir(root))
+
+    def test_failing_first_rename_keeps_the_earlier_rollback_point(self):
+        config = ConfigDir(self)
+        original = config.tree()
+        core.install(config.root, self.pin, self.files, clock=lambda: 0)
+        newer = make_zip(dict(FILES, **{"__init__.py": b"NEWER = 1\n"}))
+        with mock.patch.object(core.os, "rename", side_effect=OSError("simulated")):
+            self.assertEqual(code_of(self, core.install, config.root, pin_for(newer),
+                                     core.verify_archive(newer, pin_for(newer)), clock=lambda: 60),
+                             "swap_failed")
+        self.assertEqual(config.tree(), FILES)
+        self.assertEqual(core.rollback(config.root, "Delivery", clock=lambda: 120)["restored"],
+                         "delivery-19700101T000000Z")
+        self.assertEqual(config.tree(), original)
+
+    def test_interruption_between_the_renames_is_recoverable(self):
+        config = ConfigDir(self)
+        original = config.tree()
+        real = os.rename
+        calls = []
+
+        class PowerLoss(BaseException):
+            pass
+
+        def dying(source, destination):
+            calls.append(destination)
+            if len(calls) == 2:
+                raise PowerLoss()
+            return real(source, destination)
+
+        with mock.patch.object(core.os, "rename", dying), self.assertRaises(PowerLoss):
+            core.install(config.root, self.pin, self.files, clock=lambda: 0)
+        self.assertFalse(os.path.exists(config.live))
+        self.assertEqual(code_of(self, core.install, config.root, self.pin, self.files),
+                         "interrupted_install_run_rollback")
+        self.assertEqual(core.rollback(config.root, "Delivery", clock=lambda: 60)["result"], "ROLLED_BACK")
+        self.assertEqual(config.tree(), original)
+        self.assertEqual(core.install(config.root, self.pin, self.files, clock=lambda: 120)["result"],
+                         "INSTALLED")
+
+    def test_rollbacks_do_not_eat_the_backup_retention(self):
+        config = ConfigDir(self)
+        tick = iter(range(0, 100000, 60))
+        for step in range(8):
+            files = dict(FILES, **{"__init__.py": b"V = %d\n" % step})
+            data = make_zip(files)
+            core.install(config.root, pin_for(data), core.verify_archive(data, pin_for(data)),
+                         clock=lambda: next(tick))
+            if step < 5:
+                core.rollback(config.root, "Delivery", clock=lambda: next(tick))
+        names = os.listdir(os.path.join(config.root, ".mcp-update", "backup"))
+        plain = [n for n in names if "replaced" not in n]
+        self.assertEqual(len(plain), core.KEEP_BACKUPS)
+        self.assertEqual(len(names) - len(plain), core.KEEP_BACKUPS)
+
+    def test_rollback_without_any_state_creates_nothing(self):
+        config = ConfigDir(self)
+        before = config.everything()
+        self.assertEqual(code_of(self, core.rollback, config.root, "Delivery"), "no_backup")
+        self.assertEqual(config.everything(), before)
+
     def test_old_backups_are_pruned(self):
         config = ConfigDir(self)
         for step in range(core.KEEP_BACKUPS + 2):
@@ -394,6 +487,32 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(code_of(self, client.artifact, "Delivery", "../x"), "invalid_pin")
         self.assertEqual(code_of(self, client.candidate, "a/b"), "invalid_pin")
 
+    def test_garbage_from_the_bridge_gets_a_fixed_reason(self):
+        import socket
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(2)
+        self.addCleanup(listener.close)
+
+        def serve():
+            for _ in range(2):
+                try:
+                    connection, _address = listener.accept()
+                except OSError:
+                    return
+                connection.recv(4096)
+                connection.sendall(b"NOT HTTP AT ALL\r\n\r\n")
+                connection.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        client = BridgeClient("http://127.0.0.1:%d" % listener.getsockname()[1], TOKEN)
+        self.assertEqual(code_of(self, client.candidate, "Delivery"), "bridge_unavailable")
+        deep = Bridge(self, lambda path: (200, b"[" * 50000, {}))
+        self.assertEqual(code_of(self, BridgeClient(deep.url, TOKEN).candidate, "Delivery"),
+                         "bridge_unavailable")
+        for bad in ("http://h:0", "http://bad host:1", "http://h_x:1"):
+            self.assertEqual(code_of(self, validate_base_url, bad), "bridge_url_invalid", bad)
+
     def test_errors_redirects_and_oversize(self):
         responses = {"/v1/projects/Delivery/candidate": (403, b"{}", {})}
         bridge = Bridge(self, lambda path: responses.get(path, (302, b"", {"Location": "http://127.0.0.1:1/"})))
@@ -446,12 +565,15 @@ class CliTests(unittest.TestCase):
 
     def test_check_reports_difference_without_writing(self):
         before = self.config.tree()
+        put(os.path.join(self.config.root, "options.json"), "{}")
+        everything = self.config.everything()
         code, result = self.run_main(self.options(action="check"))
         self.assertEqual((code, result["result"]), (0, "DIFFERENT"))
         self.assertEqual(result["changed"], ["__init__.py", "manifest.json"])
         self.assertEqual(result["removed"], ["old/gone.py"])
         self.assertEqual(self.config.tree(), before)
-        self.assertFalse(os.listdir(os.path.join(self.config.root, ".mcp-update", "backup")))
+        self.assertEqual(self.config.everything(), everything)
+        self.assertNotIn(".mcp-update", everything)
 
     def test_install_then_check_then_rollback(self):
         before = self.config.tree()
@@ -478,8 +600,9 @@ class CliTests(unittest.TestCase):
         before = self.config.tree()
         code, result = self.run_main(self.options(source_commit="0" * 40))
         self.assertEqual((code, result["reason"]), (1, "candidate_pin_mismatch"))
-        code, result = self.run_main(self.options(project="Other"))
+        code, result = self.run_main(self.options(project="Other", version="secret-in-wrong-field"))
         self.assertEqual((code, result["reason"]), (1, "invalid_pin"))
+        self.assertEqual(set(result), {"executor_schema", "action", "result", "reason"})
         code, result = self.run_main(self.options(action="delete"))
         self.assertEqual((code, result["reason"]), (1, "options_invalid"))
         options = self.options()
