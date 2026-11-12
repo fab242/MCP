@@ -48,16 +48,32 @@ Alles nur Python-Standardbibliothek; das Dockerfile installiert nichts.
   (Host-Konfiguration, Mounts, Umgebung, Labels, Healthcheck); Abweichung → Abbruch ohne Ausfallzeit.
   Nicht unterstützt (Abbruch): anderer Netzwerkmodus als `bridge`, anonyme Volumes.
 - **Alter Container bleibt.** Er wird gestoppt, in `…-prev` umbenannt und aufbewahrt. Jeder Fehler nach
-  dem Stoppen (Sicherung, Umbenennen, Start, Gesundheitsprüfung) stellt ihn automatisch wieder her.
-  Eine frühere `…-prev` wird erst unmittelbar vor dem Umbenennen entfernt.
+  dem Stoppen (Sicherung, Umbenennen, Start, Gesundheitsprüfung) stellt ihn automatisch wieder her;
+  zurückbenannt wird nur, was in diesem Lauf tatsächlich umbenannt wurde. Eine ältere `…-prev` (vorletzte
+  Version) wird noch **vor** der Ausfallzeit entfernt; scheitert das, bricht der Lauf ohne Ausfall ab.
+- **Vorbedingungen:** alter Container läuft und ist – falls er einen Healthcheck hat – `healthy`. Ohne
+  Healthcheck gilt „läuft über ein Prüfintervall“ als gesund. Nach einem Stopp-Fehler wird der Zustand
+  immer per `inspect` geprüft und der alte Container bei Bedarf wieder gestartet; die `pending`-Markierung
+  fällt nur weg, wenn er nachweislich wieder läuft (sonst `install_failed_restart_failed`).
+- **Netz:** nur das Standardnetz `bridge` ohne feste IP, MAC oder Aliasse; sonst Abbruch (`network_unsupported`).
+- **Umgebung:** Variablen aus der Unraid-Vorlage (`<Config Type="Variable">`) werden immer übernommen,
+  auch wenn ihr Wert dem Image-Standard entspricht; andere Image-Standards liefert das neue Image.
 - **Sicherung.** Bei gestopptem alten Container: `/data` als tar (Symlinks als Links, Sonderdateien
   verboten, höchstens 1 GiB / 200 000 Einträge) mit SHA-256, danach gelesen und geprüft; dazu eine Kopie
   der Unraid-Vorlage. Ablage unter `/state/backup/<Projekt>/`, es bleiben die letzten drei.
 - **Vorlage.** Nach erfolgreichem Start wird nur der Wert von `<Repository>` in der einen
   eingebundenen Vorlagendatei auf den Digest gesetzt (sonst springt ein Apply in der Oberfläche auf
-  `:latest` zurück). Fehler hier machen den gelungenen Tausch nicht rückgängig (`template: FAILED`).
-- **Sperre.** Ein Sperrdatei-Lock verhindert parallele Läufe; ein abgebrochener Lauf hinterlässt eine
-  `pending`-Markierung, `install` verweigert dann (`interrupted_install_run_rollback`), `rollback` räumt auf.
+  `:latest` zurück). Direkt vorher wird neu gelesen: hat der Eigentümer die Vorlage inzwischen geändert,
+  bleibt sie unangetastet (`CHANGED_EXTERNALLY`); nach dem Schreiben wird zurückgelesen. Fehler hier
+  machen den gelungenen Tausch nicht rückgängig (`template: FAILED`). Ein `rollback` stellt nur die
+  Vorlage wieder her, die zum zurückgeholten Container gehört.
+- **Image-Bezug:** Liegt `repo@sha256:…` schon lokal vor, wird nicht erneut gezogen. Für ein privates
+  Paket zieht der Eigentümer vorher selbst (`docker pull repo@sha256:…`); der Ausführer hat keine
+  Registry-Zugangsdaten.
+- **Sperre.** Ein Sperrdatei-Lock verhindert parallele Läufe; ein abgebrochener Lauf (auch Strg+C oder
+  SIGTERM) hinterlässt eine `pending`-Markierung, `install` verweigert dann
+  (`interrupted_install_run_rollback`) – danach `rollback` ausführen.
+- **Dateirechte:** Zustands- und Sicherungsordner 0700, Sicherungsdateien 0600.
 - **Ausgabe:** genau eine JSON-Zeile mit festen Codes; Umgebungswerte (z. B. `ALIGNER_TOKEN`), Pfade und
   das Bridge-Token werden nie ausgegeben.
 - **Grenze:** Der Docker-Socket ist root-äquivalent. Deshalb nur Einmal-Start durch den Eigentümer,
@@ -71,9 +87,14 @@ Alles nur Python-Standardbibliothek; das Dockerfile installiert nichts.
 | `install` | siehe oben; identischer Stand → `ALREADY_INSTALLED` |
 | `rollback` | `…-prev` zurück, neuen Container entfernen, Vorlage wiederherstellen (nur wenn unverändert) |
 
+Ergebnisse von `rollback`: `ROLLED_BACK`; `rollback_failed_unchanged` (Umbenennen gescheitert, alter Stand
+läuft wieder); `rollback_unhealthy` (zurückgeholter Container wird nicht gesund – ein weiterer `rollback`
+holt den neueren Container zurück: `ROLLBACK_UNDONE`).
+
 Abweichung vom Plan (U4a-Entwurf): **Daten werden nicht automatisch zurückgespielt.** Die Sicherung
 ist verifiziert abgelegt; eine Wiederherstellung ist ein bewusster manueller Schritt (Container
-stoppen, `tar -C <Ziel> -xf …`, Prüfsumme vorher mit `sha256sum -c`). Das Löschen von Datenordnern
+stoppen, Prüfsumme mit `sha256sum -c` prüfen, dann `tar -C <Ziel> --strip-components=1 -xf …`, weil das
+Archiv den Wurzelordner `data/` enthält). Das Löschen von Datenordnern
 gehört nicht in dieses Werkzeug.
 
 ## Start (Vorschau für U4b/U4c, Pfade/Token erst dort festgelegt)
@@ -100,4 +121,10 @@ Erreichbarkeit der Bridge, Token-Eintrag in `clients.json`, Image-Bau und Pfade 
 - Datenformat-Änderungen zwischen Versionen: Sicherung vorhanden, Rückspielen manuell.
 - Schreibzugriff auf `/boot/config` (eine Vorlagendatei, mit Sicherung).
 - Unraid-Oberfläche zeigt kurz einen zusätzlichen gestoppten Eintrag `…-prev`.
-- Erste echte Läufe (U4c) sind der Test gegen die reale Docker-API; Offline-Tests nutzen Attrappen.
+- Erste echte Läufe (U4c) sind der Test gegen die reale Docker-API; Offline-Tests nutzen Attrappen
+  (insbesondere die Normalisierung der Host-Konfiguration durch die echte Engine). Vor U4c empfohlen:
+  Probelauf gegen einen Wegwerf-Container.
+- Das Bridge-Token geht per HTTP: nur Loopback (`--network container:mcp-release-bridge`) oder LAN
+  nach bewusster Entscheidung in U4b.
+- Gleichzeitiges Starten des alten Containers über die Oberfläche während der Sicherung wird erkannt
+  (erneute Prüfung nach der Sicherung → Abbruch, alter Container läuft).

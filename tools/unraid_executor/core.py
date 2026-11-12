@@ -179,7 +179,21 @@ def _mounts(inspected: dict) -> set:
             for m in inspected.get("Mounts") or [] if type(m) is dict}
 
 
-def clone_body(old: dict, old_image: dict, new_ref: str) -> dict:
+def template_variable_keys(content: bytes) -> frozenset:
+    """Variable names the owner configured in the Unraid template: always carried over."""
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError:
+        raise ExecutorError("template_invalid") from None
+    return frozenset(c.get("Target") for c in root.findall("Config")
+                     if c.get("Type") == "Variable" and c.get("Target"))
+
+
+def _env_dropped(entry, image_env: set, keep_keys) -> bool:
+    return entry in image_env and entry.split("=", 1)[0] not in keep_keys
+
+
+def clone_body(old: dict, old_image: dict, new_ref: str, keep_keys=frozenset()) -> dict:
     """Create-body for the new container: the old container's own settings, only the image changed.
 
     Values that merely come from the old image (its Env, Cmd, labels, healthcheck, ...) are left
@@ -192,9 +206,14 @@ def clone_body(old: dict, old_image: dict, new_ref: str) -> dict:
         raise ExecutorError("network_mode_unsupported")
     if any(type(m) is not dict or m.get("Type") != "bind" for m in old.get("Mounts") or []):
         raise ExecutorError("volume_unsupported")  # an anonymous volume would be lost
+    networks = _dict(old.get("NetworkSettings")).get("Networks")
+    if (networks is not None and set(_dict(networks)) != {"bridge"}) or cfg.get("MacAddress"):
+        raise ExecutorError("network_unsupported")
+    if any(_dict(n).get("IPAMConfig") or _dict(n).get("Aliases") for n in _dict(networks).values()):
+        raise ExecutorError("network_unsupported")
     body = {"Image": new_ref}
     image_env = set(image_cfg.get("Env") or [])
-    env = [e for e in cfg.get("Env") or [] if e not in image_env]
+    env = [e for e in cfg.get("Env") or [] if not _env_dropped(e, image_env, keep_keys)]
     if env:
         body["Env"] = env
     labels = {k: v for k, v in _dict(cfg.get("Labels")).items()
@@ -216,7 +235,7 @@ def clone_body(old: dict, old_image: dict, new_ref: str) -> dict:
     return body
 
 
-def verify_clone(old: dict, old_image: dict, new: dict, new_ref: str) -> None:
+def verify_clone(old: dict, old_image: dict, new: dict, new_ref: str, keep_keys=frozenset()) -> None:
     """Fail closed unless the created container carries every setting of the old one."""
     old_cfg, new_cfg = _dict(old.get("Config")), _dict(new.get("Config"))
     old_host, new_host = _dict(old.get("HostConfig")), _dict(new.get("HostConfig"))
@@ -225,10 +244,13 @@ def verify_clone(old: dict, old_image: dict, new: dict, new_ref: str) -> None:
         raise ExecutorError("clone_mismatch")
     if any(new_host.get(k) != v for k, v in old_host.items()):
         raise ExecutorError("clone_mismatch")
+    if any(type(m) is not dict or m.get("Type") != "bind" for m in new.get("Mounts") or []):
+        raise ExecutorError("new_image_volume")
     if _mounts(old) != _mounts(new):
         raise ExecutorError("clone_mismatch")
     image_env = set(image_cfg.get("Env") or [])
-    if any(e not in set(new_cfg.get("Env") or []) for e in old_cfg.get("Env") or [] if e not in image_env):
+    if any(e not in set(new_cfg.get("Env") or []) for e in old_cfg.get("Env") or []
+           if not _env_dropped(e, image_env, keep_keys)):
         raise ExecutorError("clone_mismatch")
     new_labels = _dict(new_cfg.get("Labels"))
     for key, value in _dict(old_cfg.get("Labels")).items():
@@ -270,6 +292,8 @@ def _real_dir(path: str, *, create: bool = False, mode: int = 0o700) -> None:
         info = os.lstat(path)
     if not stat.S_ISDIR(info.st_mode):
         raise ExecutorError("path_unsafe")
+    if create and info.st_mode & 0o077:
+        os.chmod(path, 0o700)
 
 
 def _paths(ctx: Context, target: Target, *, create: bool) -> dict:
@@ -376,6 +400,7 @@ def backup_data(data_dir: str, dest_dir: str, stamp: str) -> dict:
     try:
         with tarfile.open(temp, "w") as archive:
             archive.add(data_dir, arcname="data", recursive=True)
+        os.chmod(temp, 0o600)
         with tarfile.open(temp, "r") as archive:
             members = sum(1 for _ in archive)
         if members < 1:
@@ -384,7 +409,8 @@ def backup_data(data_dir: str, dest_dir: str, stamp: str) -> dict:
         with open(temp, "rb") as handle:
             os.fsync(handle.fileno())
         os.replace(temp, final)
-        with open(final + ".sha256", "w", encoding="utf-8") as handle:
+        with os.fdopen(os.open(final + ".sha256", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600),
+                       "w", encoding="utf-8") as handle:
             handle.write("%s  %s\n" % (digest, name))
             handle.flush()
             os.fsync(handle.fileno())
@@ -439,6 +465,13 @@ def set_template_repository(content: bytes, target: Target, new_value: str) -> b
     return updated.encode("utf-8")
 
 
+def _is_regular(path: str) -> bool:
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def _prune(backup_dir: str, keep: str) -> None:
     patterns = (re.compile(r"data-" + _STAMP + r"\.tar\Z"), re.compile(r"data-" + _STAMP + r"\.tar\.sha256\Z"),
                 re.compile(r"template-" + _STAMP + r"\.xml\Z"))
@@ -447,8 +480,7 @@ def _prune(backup_dir: str, keep: str) -> None:
     except OSError:
         return
     for pattern in patterns:
-        mine = sorted(n for n in names if pattern.fullmatch(n)
-                      and stat.S_ISREG(os.lstat(os.path.join(backup_dir, n)).st_mode))
+        mine = sorted(n for n in names if pattern.fullmatch(n) and _is_regular(os.path.join(backup_dir, n)))
         for name in mine[:-KEEP_BACKUPS]:
             if keep and keep in name:
                 continue
@@ -458,8 +490,15 @@ def _prune(backup_dir: str, keep: str) -> None:
 
 # ---- docker steps -----------------------------------------------------------------------
 
+def _has_healthcheck(inspected: dict) -> bool:
+    test = _dict(_dict(inspected.get("Config")).get("Healthcheck")).get("Test")
+    return bool(test) and test != ["NONE"]
+
+
 def _wait_healthy(ctx: Context, name: str) -> None:
+    """Healthy if the container defines a healthcheck, otherwise running for one poll interval."""
     deadline = ctx.monotonic() + ctx.health_timeout
+    settled = False
     while True:
         inspected = ctx.docker.inspect_container(name)
         if inspected is None:
@@ -467,11 +506,16 @@ def _wait_healthy(ctx: Context, name: str) -> None:
         state = _dict(inspected.get("State"))
         if state.get("Running") is not True:
             raise ExecutorError("container_exited")
-        status = _dict(state.get("Health")).get("Status")
-        if status == "healthy":
-            return
-        if status == "unhealthy":
-            raise ExecutorError("container_unhealthy")
+        if not _has_healthcheck(inspected):
+            if settled:
+                return
+            settled = True
+        else:
+            status = _dict(state.get("Health")).get("Status")
+            if status == "healthy":
+                return
+            if status == "unhealthy":
+                raise ExecutorError("container_unhealthy")
         if ctx.monotonic() >= deadline:
             raise ExecutorError("health_timeout")
         ctx.sleep(ctx.health_poll)
@@ -487,7 +531,8 @@ def _remove_if_present(ctx: Context, name: str) -> None:
 
 
 def _pull_and_verify(ctx: Context, pin: Pin) -> dict:
-    ctx.docker.pull_digest(pin.digest)
+    if not _has_digest(ctx.docker.inspect_image(pin.reference), pin.reference):
+        ctx.docker.pull_digest(pin.digest)  # skipped when the owner pulled it (private package)
     image = ctx.docker.inspect_image(pin.reference)
     if image is None or not _has_digest(image, pin.reference):
         raise ExecutorError("image_digest_mismatch")
@@ -528,6 +573,10 @@ def check(ctx: Context, pin: Pin) -> dict:
             "interrupted_run": bool(state.get("pending"))}
 
 
+def _drop_template_fields(state: dict) -> dict:
+    return {k: v for k, v in state.items() if k not in ("template_backup", "template_written_sha256")}
+
+
 def install(ctx: Context, pin: Pin) -> dict:
     target = pin.target
     docker = ctx.docker
@@ -541,77 +590,77 @@ def install(ctx: Context, pin: Pin) -> dict:
             raise ExecutorError("container_missing")
         if not _running(old):
             raise ExecutorError("container_not_running")
+        if _has_healthcheck(old) and _dict(_dict(old.get("State")).get("Health")).get("Status") != "healthy":
+            raise ExecutorError("container_not_healthy")
         old_image = _old_image(ctx, old)
         if (_dict(old.get("Config")).get("Image") == pin.reference
                 or _has_digest(old_image, pin.reference)):
             return {"result": "ALREADY_INSTALLED", "backup": None}
         template_before = _read_template(ctx.template_file)
         template_after = set_template_repository(template_before, target, pin.reference)
-        # -- no downtime yet: pull, create under a temporary name, compare --
+        keep_keys = template_variable_keys(template_before)
+        # -- no downtime yet: pull, create under a temporary name, compare, clear the older spare --
         _pull_and_verify(ctx, pin)
         _remove_if_present(ctx, target.staged)
-        body = clone_body(old, old_image, pin.reference)
-        docker.create_container(target.staged, body)
+        docker.create_container(target.staged, clone_body(old, old_image, pin.reference, keep_keys))
         try:
             created = docker.inspect_container(target.staged)
             if created is None:
                 raise ExecutorError("clone_mismatch")
-            verify_clone(old, old_image, created, pin.reference)
+            verify_clone(old, old_image, created, pin.reference, keep_keys)
+            previous_removed = docker.inspect_container(target.previous) is not None
+            _remove_if_present(ctx, target.previous)
         except ExecutorError:
             _remove_if_present(ctx, target.staged)
             raise
         # -- downtime starts --
         stamp = _stamp(ctx)
-        pending = dict(state, pending={"started_at": stamp, "version": pin.version})
-        _write_state(paths["state_file"], pending)
-        stopped = False
+        _write_state(paths["state_file"],
+                     dict(_drop_template_fields(state), pending={"started_at": stamp, "version": pin.version}))
         try:
             docker.stop_container(target.container, STOP_GRACE)
-            stopped = True
-            stopped_state = _dict((docker.inspect_container(target.container) or {}).get("State"))
-            if stopped_state.get("Running") is not False:
-                raise ExecutorError("container_stop_failed")
+            _require_stopped(docker, target)
             data_backup = backup_data(ctx.data_dir, paths["backup"], stamp)
             template_backup = "template-%s.xml" % stamp
             with open(os.path.join(paths["backup"], template_backup), "xb") as handle:
+                os.fchmod(handle.fileno(), 0o600)
                 handle.write(template_before)
                 handle.flush()
                 os.fsync(handle.fileno())
-        except ExecutorError:
-            _restart_old(ctx, target, stopped)
+            _require_stopped(docker, target)  # nobody started it again while the data was copied
+        except (ExecutorError, OSError) as exc:
+            code = exc.code if isinstance(exc, ExecutorError) else "backup_failed"
+            _back_to_old(ctx, target)
             _write_state(paths["state_file"], state)
             _remove_if_present(ctx, target.staged)
-            raise
-        except OSError:
-            _restart_old(ctx, target, stopped)
-            _write_state(paths["state_file"], state)
-            _remove_if_present(ctx, target.staged)
-            raise ExecutorError("backup_failed") from None
-        previous_removed = docker.inspect_container(target.previous) is not None
+            raise ExecutorError(code) from None
+        renamed_old = False
         try:
-            if previous_removed:
-                _remove_if_present(ctx, target.previous)
             docker.rename_container(target.container, target.previous)
+            renamed_old = True
             docker.rename_container(target.staged, target.container)
             docker.start_container(target.container)
             _wait_healthy(ctx, target.container)
         except ExecutorError as exc:
-            _auto_rollback(ctx, target, exc.code)
+            _auto_rollback(ctx, target, renamed_old)
             _write_state(paths["state_file"], dict(state, last_failed={
                 "version": pin.version, "reason": exc.code, "at": stamp}))
             raise ExecutorError("install_failed_rolled_back") from None
-        template_result = "UPDATED"
-        try:
-            _write_in_place(ctx.template_file, template_after)
-        except ExecutorError:
-            template_result = "FAILED"
+        # -- new container is healthy: now the template (recorded first, so a crash can undo it) --
+        written = hashlib.sha256(template_after).hexdigest()
+        _write_state(paths["state_file"], dict(
+            _drop_template_fields(state), pending={"started_at": stamp, "version": pin.version},
+            template_backup=template_backup, template_written_sha256=written))
+        template_result = _update_template(ctx, template_before, template_after)
         final = {"project_id": pin.project_id, "version": pin.version, "digest": pin.digest,
                  "source_commit": pin.source_commit, "installed_at": stamp,
                  "data_backup": data_backup["name"], "data_backup_sha256": data_backup["sha256"],
                  "template_backup": template_backup,
-                 "template_written_sha256": (hashlib.sha256(template_after).hexdigest()
-                                             if template_result == "UPDATED" else None)}
-        _write_state(paths["state_file"], final)
+                 "template_written_sha256": written if template_result == "UPDATED" else None}
+        try:
+            _write_state(paths["state_file"], final)
+        except ExecutorError:
+            raise ExecutorError("installed_state_unwritable") from None
         _prune(paths["backup"], stamp)
         return {"result": "INSTALLED", "backup": data_backup["name"],
                 "backup_sha256": data_backup["sha256"], "backup_entries": data_backup["entries"],
@@ -619,19 +668,44 @@ def install(ctx: Context, pin: Pin) -> dict:
                 "older_previous_removed": previous_removed}
 
 
-def _restart_old(ctx: Context, target: Target, stopped: bool) -> None:
-    """The old container is still under its own name: start it again."""
-    if stopped:
-        ctx.docker.start_container(target.container)
+def _require_stopped(docker, target: Target) -> None:
+    current = docker.inspect_container(target.container)
+    if current is None or _dict(current.get("State")).get("Running") is not False:
+        raise ExecutorError("container_stop_failed")
+
+
+def _update_template(ctx: Context, before: bytes, after: bytes) -> str:
+    try:
+        if _read_template(ctx.template_file) != before:
+            return "CHANGED_EXTERNALLY"  # the owner edited it in the UI meanwhile: leave it
+        _write_in_place(ctx.template_file, after)
+        if _read_template(ctx.template_file) != after:
+            _write_in_place(ctx.template_file, before)
+            return "FAILED"
+    except ExecutorError:
+        return "FAILED"
+    return "UPDATED"
+
+
+def _back_to_old(ctx: Context, target: Target) -> None:
+    """The old container still carries its own name: make sure it runs again. Cause may be hidden."""
+    try:
+        current = ctx.docker.inspect_container(target.container)
+        if current is None:
+            raise ExecutorError("container_missing")
+        if not _running(current):
+            ctx.docker.start_container(target.container)
         _wait_healthy(ctx, target.container)
+    except ExecutorError:
+        raise ExecutorError("install_failed_restart_failed") from None
 
 
-def _auto_rollback(ctx: Context, target: Target, reason: str) -> None:
-    """After a failure past the stop: remove the new container, put the old one back, wait healthy."""
+def _auto_rollback(ctx: Context, target: Target, renamed_old: bool) -> None:
+    """After a failure past the stop: put the old container back under its name and wait healthy."""
     docker = ctx.docker
     try:
-        if docker.inspect_container(target.previous) is not None:
-            _remove_if_present(ctx, target.container)
+        if renamed_old:
+            _remove_if_present(ctx, target.container)  # the new one (or nothing)
             docker.rename_container(target.previous, target.container)
         _remove_if_present(ctx, target.staged)
         docker.start_container(target.container)
@@ -654,26 +728,36 @@ def rollback(ctx: Context, project_id: str) -> dict:
         state = _read_state(paths["state_file"])
         previous = docker.inspect_container(target.previous)
         current = docker.inspect_container(target.container)
+        replaced = docker.inspect_container(target.replaced)
         if previous is None:
+            if state.get("pending") and replaced is not None and state["pending"].get("rollback"):
+                return _undo_rollback(ctx, target, paths, state, current)
             if state.get("pending") and current is not None:
                 # Died before the renames: the original still carries its own name, stopped.
                 _remove_if_present(ctx, target.staged)
-                docker.start_container(target.container)
+                if not _running(current):
+                    docker.start_container(target.container)
                 _wait_healthy(ctx, target.container)
                 _write_state(paths["state_file"], {k: v for k, v in state.items() if k != "pending"})
                 return {"result": "ROLLED_BACK", "restored": "original", "template": "UNCHANGED"}
             raise ExecutorError("no_backup")
+        _write_state(paths["state_file"], dict(state, pending={"rollback": True, "at": _stamp(ctx)}))
         _remove_if_present(ctx, target.replaced)
         if current is not None:
             if _running(current):
                 docker.stop_container(target.container, STOP_GRACE)
             docker.rename_container(target.container, target.replaced)
-        docker.rename_container(target.previous, target.container)
-        docker.start_container(target.container)
         try:
+            docker.rename_container(target.previous, target.container)
+            docker.start_container(target.container)
             _wait_healthy(ctx, target.container)
-        except ExecutorError:
-            raise ExecutorError("rollback_unhealthy") from None
+        except ExecutorError as exc:
+            if docker.inspect_container(target.container) is None and current is not None:
+                docker.rename_container(target.replaced, target.container)  # nothing changed after all
+                docker.start_container(target.container)
+                _write_state(paths["state_file"], state)
+                raise ExecutorError("rollback_failed_unchanged") from None
+            raise ExecutorError("rollback_unhealthy" if exc.code != "container_rename_failed" else exc.code) from None
         _remove_if_present(ctx, target.replaced)
         _remove_if_present(ctx, target.staged)
         template_result = _restore_template(ctx, state, paths)
@@ -681,6 +765,20 @@ def rollback(ctx: Context, project_id: str) -> dict:
         _write_state(paths["state_file"], {"project_id": project_id, "rolled_back_at": stamp,
                                            "restored": target.previous})
         return {"result": "ROLLED_BACK", "restored": target.previous, "template": template_result}
+
+
+def _undo_rollback(ctx: Context, target: Target, paths: dict, state: dict, current) -> dict:
+    """An earlier rollback restored a container that never became healthy: bring the other one back."""
+    docker = ctx.docker
+    if current is not None:
+        if _running(current):
+            docker.stop_container(target.container, STOP_GRACE)
+        docker.rename_container(target.container, target.previous)
+    docker.rename_container(target.replaced, target.container)
+    docker.start_container(target.container)
+    _wait_healthy(ctx, target.container)
+    _write_state(paths["state_file"], {k: v for k, v in state.items() if k != "pending"})
+    return {"result": "ROLLBACK_UNDONE", "restored": target.container, "template": "UNCHANGED"}
 
 
 def _restore_template(ctx: Context, state: dict, paths: dict) -> str:

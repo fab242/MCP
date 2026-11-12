@@ -63,6 +63,9 @@ class FakeDocker:
         self.images = {}
         self.calls = []
         self.fail = {}                      # method name -> ExecutorError code
+        self.fail_on = {}                   # method name -> set of 1-based call numbers that fail
+        self.effect_then_fail = set()       # methods whose effect happens although they report failure
+        self.counts = {}
         self.health_by_image = {}           # Config.Image -> "healthy" | "unhealthy" | "exited" | "starting"
         self._counter = 0
 
@@ -74,8 +77,14 @@ class FakeDocker:
 
     def _maybe_fail(self, method):
         self.calls.append(method)
+        self.counts[method] = self.counts.get(method, 0) + 1
         if method in self.fail:
             raise ExecutorError(self.fail[method])
+        if self.counts[method] in self.fail_on.get(method, ()):
+            if method in self.effect_then_fail:
+                return True
+            raise ExecutorError("docker_unavailable")
+        return False
 
     def add_old(self, *, image_ref=IMAGE + ":latest", running=True, name=PROJECT, env=None):
         self.images[OLD_ID] = image_record(OLD_ID, None)
@@ -157,8 +166,10 @@ class FakeDocker:
             container["State"] = {"Running": True, "Health": {"Status": mode}}
 
     def stop_container(self, name, grace_seconds=30):
-        self._maybe_fail("stop_container")
+        late = self._maybe_fail("stop_container")
         self.containers[self._check(name)]["State"] = {"Running": False, "Health": {"Status": "none"}}
+        if late:
+            raise ExecutorError("docker_unavailable")
 
     def remove_container(self, name):
         self._maybe_fail("remove_container")
@@ -476,6 +487,175 @@ class InstallTests(Base):
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
         self.assertEqual(self.code(core.install, self.ctx, pin()), "another_run_active")
+
+
+class ReviewFindingTests(Base):
+    """Regression tests for the independent review of PR #54 (findings A-O)."""
+
+    NEWER = "sha256:" + "4" * 64
+
+    def second_install(self):
+        core.install(self.ctx, pin())
+        self.docker.add_new_image(digest=self.NEWER)
+        self.docker.counts.clear()
+        self.ticks[0] += 100
+        return pin(version="1.5.1", digest=self.NEWER)
+
+    def image_of(self, name):
+        return self.docker.containers[name]["Config"]["Image"]
+
+    def test_a_failed_removal_of_older_spare_happens_before_downtime(self):
+        second = self.second_install()
+        self.docker.fail["remove_container"] = "container_remove_failed"
+        self.assertEqual(self.code(core.install, self.ctx, second), "container_remove_failed")
+        self.docker.fail.clear()
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertNotIn("stop_container", self.docker.calls[-5:])
+
+    def test_a_failed_first_rename_never_downgrades(self):
+        second = self.second_install()
+        self.docker.fail_on["rename_container"] = {1}
+        self.assertEqual(self.code(core.install, self.ctx, second), "install_failed_rolled_back")
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)  # 1.5.0 stays, not :latest
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+
+    def test_b_stop_reports_error_after_stopping(self):
+        self.docker.fail_on["stop_container"] = {1}
+        self.docker.effect_then_fail.add("stop_container")
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "docker_unavailable")
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertNotIn("pending", self.read_state())
+        self.assertNotIn(self.target.staged, self.docker.containers)
+
+    def test_f_failed_restart_keeps_pending_and_says_so(self):
+        self.docker.fail["stop_container"] = "container_stop_failed"
+        with mock.patch.object(self.docker, "inspect_container", wraps=self.docker.inspect_container):
+            self.docker.fail_on["start_container"] = {1}
+            self.docker.containers[PROJECT]["State"]["Running"] = True
+
+            def stop_anyway(name, grace=30):
+                self.docker.containers[name]["State"] = {"Running": False, "Health": {"Status": "none"}}
+                raise ExecutorError("container_stop_failed")
+            with mock.patch.object(self.docker, "stop_container", side_effect=stop_anyway):
+                self.assertEqual(self.code(core.install, self.ctx, pin()), "install_failed_restart_failed")
+        self.assertIn("pending", self.read_state())
+
+    def test_c_template_not_restored_from_an_older_install(self):
+        second = self.second_install()
+        self.docker.health_by_image[IMAGE + "@" + self.NEWER] = "unhealthy"
+        self.docker.fail_on["rename_container"] = {3}  # the auto-rollback rename
+        self.assertEqual(self.code(core.install, self.ctx, second), "install_failed_rollback_failed")
+        self.docker.fail_on.clear()
+        result = core.rollback(self.ctx, PROJECT)
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
+        self.assertEqual(result["template"], "UNCHANGED")
+        self.assertIn(NEW_DIGEST.encode(), self.template_bytes())
+
+    def test_d_local_image_is_not_pulled_again(self):
+        self.docker.pull_digest(NEW_DIGEST)
+        self.docker.calls.clear()
+        self.docker.fail["pull_digest"] = "image_pull_failed"
+        self.assertEqual(core.install(self.ctx, pin())["result"], "INSTALLED")
+
+    def test_e_old_container_without_healthcheck(self):
+        old = self.docker.containers[PROJECT]
+        old["Config"]["Healthcheck"] = None
+        old["State"] = {"Running": True}
+        self.docker.health_by_image[IMAGE + "@" + NEW_DIGEST] = "unhealthy"
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "install_failed_rolled_back")
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertNotIn("pending", self.read_state())
+
+    def test_e_unhealthy_old_container_is_not_replaced(self):
+        self.docker.containers[PROJECT]["State"]["Health"]["Status"] = "starting"
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "container_not_healthy")
+
+    def test_g_template_variables_survive_even_when_equal_to_image_default(self):
+        with open(self.template, "wb") as handle:
+            handle.write(TEMPLATE.replace(b"</Container>",
+                         b'  <Config Name="D" Target="ALIGNER_DATA" Type="Variable">/data</Config>\n</Container>'))
+        keys = core.template_variable_keys(self.template_bytes())
+        body = core.clone_body(self.docker.containers[PROJECT], self.docker.images[OLD_ID], "x", keys)
+        self.assertIn("ALIGNER_DATA=/data", body["Env"])
+        self.assertNotIn("PATH=/usr/bin", body["Env"])
+        self.assertEqual(core.install(self.ctx, pin())["result"], "INSTALLED")
+
+    def test_h_other_networks_are_refused(self):
+        old = copy.deepcopy(self.docker.containers[PROJECT])
+        old["NetworkSettings"] = {"Networks": {"bridge": {}, "proxy": {}}}
+        self.assertEqual(self.code(core.clone_body, old, self.docker.images[OLD_ID], "x"), "network_unsupported")
+        old["NetworkSettings"] = {"Networks": {"bridge": {"IPAMConfig": {"IPv4Address": "172.17.0.9"}}}}
+        self.assertEqual(self.code(core.clone_body, old, self.docker.images[OLD_ID], "x"), "network_unsupported")
+        old["NetworkSettings"] = {"Networks": {"bridge": {}}}
+        old["Config"]["MacAddress"] = "02:42:ac:11:00:09"
+        self.assertEqual(self.code(core.clone_body, old, self.docker.images[OLD_ID], "x"), "network_unsupported")
+
+    def test_i_template_edited_during_install_is_left_alone(self):
+        real = core._wait_healthy
+
+        def edit_then_wait(ctx, name):
+            with open(self.template, "ab") as handle:
+                handle.write(b"<!-- ui -->")
+            return real(ctx, name)
+        with mock.patch.object(core, "_wait_healthy", side_effect=edit_then_wait):
+            result = core.install(self.ctx, pin())
+        self.assertEqual(result["template"], "CHANGED_EXTERNALLY")
+        self.assertTrue(self.template_bytes().endswith(b"<!-- ui -->"))
+        self.assertIsNone(self.read_state()["template_written_sha256"])
+
+    def test_j_unhealthy_rollback_can_be_undone(self):
+        core.install(self.ctx, pin())
+        self.docker.health_by_image[IMAGE + ":latest"] = "unhealthy"
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "rollback_unhealthy")
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "interrupted_install_run_rollback")
+        result = core.rollback(self.ctx, PROJECT)
+        self.assertEqual(result["result"], "ROLLBACK_UNDONE")
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertEqual(self.image_of(self.target.previous), IMAGE + ":latest")
+
+    def test_j_failed_rename_in_rollback_changes_nothing(self):
+        core.install(self.ctx, pin())
+        self.docker.counts.clear()
+        self.docker.fail_on["rename_container"] = {2}  # previous -> live
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "rollback_failed_unchanged")
+        self.docker.fail_on.clear()
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertIn(self.target.previous, self.docker.containers)
+        self.assertNotIn("pending", self.read_state())
+
+    def test_m_container_started_during_backup_aborts(self):
+        real = core.backup_data
+
+        def start_meanwhile(*args):
+            self.docker.containers[PROJECT]["State"] = {"Running": True, "Health": {"Status": "healthy"}}
+            return real(*args)
+        with mock.patch.object(core, "backup_data", side_effect=start_meanwhile):
+            self.assertEqual(self.code(core.install, self.ctx, pin()), "container_stop_failed")
+        self.assertEqual(self.image_of(PROJECT), IMAGE + ":latest")
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+
+    def test_n_backup_files_are_private(self):
+        result = core.install(self.ctx, pin())
+        backup_dir = os.path.join(self.state_root, "backup", PROJECT)
+        self.assertEqual(os.stat(os.path.join(backup_dir, result["backup"])).st_mode & 0o777, 0o600)
+        template = [n for n in os.listdir(backup_dir) if n.startswith("template-")][0]
+        self.assertEqual(os.stat(os.path.join(backup_dir, template)).st_mode & 0o777, 0o600)
+
+    def test_o_unwritable_final_state_is_reported(self):
+        real = core._write_state
+        calls = []
+
+        def fail_last(path, value):
+            calls.append(value)
+            if "installed_at" in value:
+                raise ExecutorError("state_unwritable")
+            return real(path, value)
+        with mock.patch.object(core, "_write_state", side_effect=fail_last):
+            self.assertEqual(self.code(core.install, self.ctx, pin()), "installed_state_unwritable")
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
 
 
 class RollbackTests(Base):
