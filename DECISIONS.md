@@ -147,3 +147,17 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - **Einzelne Einträge aus verschlüsselten HA-Backups zurückholen:** `securetar` (Venv in `/tmp` des Terminal-Containers), Schlüssel nur unsichtbar eingeben; Core vorher stoppen, die aktuelle Datei sichern, nur die fehlenden Einträge mit Original-IDs anhängen (Entitäten, Geräte und Verläufe hängen an diesen IDs), Core starten; läuft im Hintergrund (`nohup setsid`), weil das Web-Terminal beim Stoppen abbricht. Danach `/tmp`-Auszug löschen (enthält Zugangsdaten). Tokens, die nach dem Backup rotiert wurden, müssen neu angemeldet werden.
 - **Planer-Eingabe:** `ha_observation.manager` ist das **geplante** Verwaltungssystem (Integration: `native_ha`), `existing_manager` der Ist-Zustand (`none` oder `native_ha`); `manager: none` führt zu `ha_manager_conflict`.
 - Zählungen in `core.config_entries` per HA-API prüfen; die Datei wird kompakt neu geschrieben, ein `grep` auf `"domain": "delivery"` kann dann 0 liefern.
+
+## U4a – Unraid-Ausführer als Einmal-Container (12.11.2026)
+
+**Status:** PR (R3); Merge, Live-Vorbereitung (U4b) und Pilot (U4c) jeweils mit eigener Freigabe.
+
+- Aufbau wie der HA-Ausführer: Python-Standardbibliothek, Einmal-Lauf per `docker run --rm` im Terminal des Eigentümers; der Pin (Version, Commit, Digest) ist die Installationsfreigabe, zusätzlich muss der signaturgeprüfte Kandidat der Bridge ihm entsprechen.
+- Docker-Socket nur über feste Aufrufe mit Allowlists (vier Containernamen, ein GHCR-Repository, nur Digest-Referenzen, nie `force`, nie Volumes löschen).
+- Neuer Container wird aus der Konfiguration des alten angelegt (nur Image getauscht) und vor dem Stoppen verglichen; nicht unterstützt: anderer Netzwerkmodus als `bridge`, anonyme Volumes.
+- **Rollback über den behaltenen alten Container** (`…-prev`, gestoppt); jeder Fehler nach dem Stoppen führt automatisch zurück. Nachteil: ein zusätzlicher gestoppter Eintrag in der Unraid-Oberfläche. Eine ältere `…-prev` wird vor der Ausfallzeit entfernt (es gibt immer nur einen Rücknahmepunkt).
+- Unabhängiges Review (Opus) eingearbeitet: u. a. kein stiller Downgrade bei Teilfehlern, Stopp-Fehler mit Zustandsprüfung, Vorlage nur zum passenden Container, lokales Image ohne erneuten Pull (privates Paket: Eigentümer zieht vorher), Template-Variablen immer übernehmen, nur Standardnetz, rückgängig machbarer Rollback.
+- Unraid-Vorlage: nur die eine eingebundene Datei, nur `<Repository>` auf den Digest, mit Sicherung.
+- **Abweichung vom Entwurf:** Daten werden nicht automatisch zurückgespielt (Sicherung mit SHA-256 ja, Wiederherstellung manuell), damit das Werkzeug nie Datenordner löscht.
+- Ein Merge installiert nichts; Bridge-Erreichbarkeit, Token-Eintrag, Image-Bau und Pfade klärt U4b.
+
