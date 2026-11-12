@@ -89,7 +89,7 @@ Alles nur Python-Standardbibliothek; das Dockerfile installiert nichts.
 
 Ergebnisse von `rollback`: `ROLLED_BACK`; `rollback_failed_unchanged` (Umbenennen gescheitert, alter Stand
 läuft wieder); `rollback_unhealthy` (zurückgeholter Container wird nicht gesund – ein weiterer `rollback`
-holt den neueren Container zurück: `ROLLBACK_UNDONE`).
+holt den neueren Container zurück: `ROLLBACK_UNDONE`; ein beiseitegelegter `…-replaced` wird dabei nie gelöscht, bei drei Containern bricht er mit `rollback_state_conflict` ab und der Eigentümer entscheidet). Scheitert das Schreiben der Vorlage und lässt sie sich nicht zurückschreiben, meldet `install` `template: FAILED_UNRESTORED`; ein späterer `rollback` stellt dann die Sicherung zwingend wieder her.
 
 Abweichung vom Plan (U4a-Entwurf): **Daten werden nicht automatisch zurückgespielt.** Die Sicherung
 ist verifiziert abgelegt; eine Wiederherstellung ist ein bewusster manueller Schritt (Container

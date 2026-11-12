@@ -656,7 +656,8 @@ def install(ctx: Context, pin: Pin) -> dict:
                  "source_commit": pin.source_commit, "installed_at": stamp,
                  "data_backup": data_backup["name"], "data_backup_sha256": data_backup["sha256"],
                  "template_backup": template_backup,
-                 "template_written_sha256": written if template_result == "UPDATED" else None}
+                 "template_written_sha256": written if template_result == "UPDATED" else None,
+                 "template_restore_forced": template_result == "FAILED_UNRESTORED"}
         try:
             _write_state(paths["state_file"], final)
         except ExecutorError:
@@ -683,7 +684,12 @@ def _update_template(ctx: Context, before: bytes, after: bytes) -> str:
             _write_in_place(ctx.template_file, before)
             return "FAILED"
     except ExecutorError:
-        return "FAILED"
+        try:
+            if _read_template(ctx.template_file) == before:
+                return "FAILED"
+        except ExecutorError:
+            pass
+        return "FAILED_UNRESTORED"
     return "UPDATED"
 
 
@@ -729,17 +735,20 @@ def rollback(ctx: Context, project_id: str) -> dict:
         previous = docker.inspect_container(target.previous)
         current = docker.inspect_container(target.container)
         replaced = docker.inspect_container(target.replaced)
+        pending = state.get("pending") if type(state.get("pending")) is dict else {}
+        if pending.get("rollback") and replaced is not None:
+            # An earlier rollback did not finish: never delete the container it set aside.
+            return _undo_rollback(ctx, target, paths, state, current, previous)
         if previous is None:
-            if state.get("pending") and replaced is not None and state["pending"].get("rollback"):
-                return _undo_rollback(ctx, target, paths, state, current)
-            if state.get("pending") and current is not None:
+            if pending and current is not None:
                 # Died before the renames: the original still carries its own name, stopped.
                 _remove_if_present(ctx, target.staged)
                 if not _running(current):
                     docker.start_container(target.container)
                 _wait_healthy(ctx, target.container)
                 _write_state(paths["state_file"], {k: v for k, v in state.items() if k != "pending"})
-                return {"result": "ROLLED_BACK", "restored": "original", "template": "UNCHANGED"}
+                return {"result": "ROLLED_BACK", "restored": "current" if pending.get("rollback") else "original",
+                        "template": "UNCHANGED"}
             raise ExecutorError("no_backup")
         _write_state(paths["state_file"], dict(state, pending={"rollback": True, "at": _stamp(ctx)}))
         _remove_if_present(ctx, target.replaced)
@@ -767,10 +776,12 @@ def rollback(ctx: Context, project_id: str) -> dict:
         return {"result": "ROLLED_BACK", "restored": target.previous, "template": template_result}
 
 
-def _undo_rollback(ctx: Context, target: Target, paths: dict, state: dict, current) -> dict:
+def _undo_rollback(ctx: Context, target: Target, paths: dict, state: dict, current, previous) -> dict:
     """An earlier rollback restored a container that never became healthy: bring the other one back."""
     docker = ctx.docker
     if current is not None:
+        if previous is not None:
+            raise ExecutorError("rollback_state_conflict")  # three containers: the owner decides
         if _running(current):
             docker.stop_container(target.container, STOP_GRACE)
         docker.rename_container(target.container, target.previous)
@@ -783,13 +794,18 @@ def _undo_rollback(ctx: Context, target: Target, paths: dict, state: dict, curre
 
 def _restore_template(ctx: Context, state: dict, paths: dict) -> str:
     name, written = state.get("template_backup"), state.get("template_written_sha256")
+    forced = state.get("template_restore_forced") is True
     if (type(name) is not str or not re.fullmatch(r"template-" + _STAMP + r"\.xml", name)
-            or type(written) is not str):
+            or (type(written) is not str and not forced)):
         return "UNCHANGED"
     try:
-        current = _read_template(ctx.template_file)
-        if hashlib.sha256(current).hexdigest() != written:
-            return "CHANGED_EXTERNALLY"
+        if not forced:
+            try:
+                current = _read_template(ctx.template_file)
+            except ExecutorError:
+                return "FAILED"
+            if hashlib.sha256(current).hexdigest() != written:
+                return "CHANGED_EXTERNALLY"
         with open(os.path.join(paths["backup"], name), "rb") as handle:
             original = handle.read(MAX_TEMPLATE_BYTES + 1)
         if not original or len(original) > MAX_TEMPLATE_BYTES:

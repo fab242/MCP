@@ -615,6 +615,44 @@ class ReviewFindingTests(Base):
         self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
         self.assertEqual(self.image_of(self.target.previous), IMAGE + ":latest")
 
+    def test_n1_repeated_rollback_never_deletes_the_set_aside_container(self):
+        core.install(self.ctx, pin())
+        self.docker.health_by_image[IMAGE + ":latest"] = "unhealthy"
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "rollback_unhealthy")
+        self.docker.counts.clear()
+        self.docker.fail_on["rename_container"] = {2}  # undo: replaced -> live fails
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "docker_unavailable")
+        self.docker.fail_on.clear()
+        self.assertIn(self.target.replaced, self.docker.containers)
+        result = core.rollback(self.ctx, PROJECT)  # third call finishes the undo, deletes nothing
+        self.assertEqual(result["result"], "ROLLBACK_UNDONE")
+        self.assertEqual(self.image_of(PROJECT), IMAGE + "@" + NEW_DIGEST)
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertEqual(self.image_of(self.target.previous), IMAGE + ":latest")
+
+    def test_n1_three_containers_need_the_owner(self):
+        core.install(self.ctx, pin())
+        self.docker.health_by_image[IMAGE + ":latest"] = "unhealthy"
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "rollback_unhealthy")
+        self.docker.containers[self.target.previous] = copy.deepcopy(self.docker.containers[PROJECT])
+        self.assertEqual(self.code(core.rollback, self.ctx, PROJECT), "rollback_state_conflict")
+        self.assertEqual(len(self.docker.containers), 3)
+
+    def test_n2_unrestored_template_is_forced_back_by_rollback(self):
+        real = core._write_in_place
+        state = {"n": 0}
+
+        def truncate_then_fail(path, data):
+            state["n"] += 1
+            real(path, b"<Cont")
+            raise ExecutorError("template_unwritable")
+        with mock.patch.object(core, "_write_in_place", side_effect=truncate_then_fail):
+            result = core.install(self.ctx, pin())
+        self.assertEqual(result["template"], "FAILED_UNRESTORED")
+        self.assertTrue(self.read_state()["template_restore_forced"])
+        self.assertEqual(core.rollback(self.ctx, PROJECT)["template"], "RESTORED")
+        self.assertEqual(self.template_bytes(), TEMPLATE)
+
     def test_j_failed_rename_in_rollback_changes_nothing(self):
         core.install(self.ctx, pin())
         self.docker.counts.clear()
@@ -760,6 +798,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def finish(self):
+        try:
+            super().finish()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _reply(self, status, body=b"{}"):
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
@@ -778,9 +828,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.server.seen.append(("POST", self.path, body))
         if self.path.startswith("/images/create"):
             payload = self.server.pull_stream
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(payload)
+            try:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the client stops reading once it sees an error line
             return
         if self.path.startswith("/containers/create"):
             return self._reply(self.server.create_status, b'{"Id": "abc"}')
