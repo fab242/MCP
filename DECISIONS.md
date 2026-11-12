@@ -136,3 +136,14 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Asset-Weg: über die Bridge und einen schmalen LAN-Weiterleiter; Integrität über den SHA-256-Pin, nicht über den Transport.
 - Delivery wird aus der HACS-Verwaltung gelöst (P2 lehnt `existing_manager: hacs` ab; HACS sieht private Releases nicht).
 - Kein automatischer HA-Neustart durch den Ausführer.
+
+## U3b/U3c – Live-Pilot Delivery und Lehren (12.11.2026)
+
+**Status:** umgesetzt (U3b, U3c) mit je eigener Freigabe; Zwischenfall bei U3c behoben.
+
+- App-Optionen am zuverlässigsten per YAML-Editor setzen; das Bridge-Token (Passwortfeld) tippt der Eigentümer selbst, nie im Chat.
+- Weiterleiter läuft im Netz-Namespace der Bridge und ist nur an der LAN-Adresse des Unraid-Hosts veröffentlicht (HTTP, Bearer-Pflicht, zwei Lese-Routen, ein Projekt); Integrität über den SHA-256-Pin, nicht über den Transport. Restrisiko HTTP im LAN akzeptiert.
+- **Lehre HACS:** „Entfernen“ in HACS löscht bei einer Integration auch die Konfigurationseinträge, nicht nur den Ordner. Vor jedem Wechsel weg von HACS: Einträge sichern oder HACS-Verwaltung ohne Löschen lösen (eigener Plan). Außerdem erzeugt `install` ohne vorhandenen Ordner keine Sicherung (`backup: null`); vorher eigene Kopie anlegen.
+- **Einzelne Einträge aus verschlüsselten HA-Backups zurückholen:** `securetar` (Venv in `/tmp` des Terminal-Containers), Schlüssel nur unsichtbar eingeben; Core vorher stoppen, die aktuelle Datei sichern, nur die fehlenden Einträge mit Original-IDs anhängen (Entitäten, Geräte und Verläufe hängen an diesen IDs), Core starten; läuft im Hintergrund (`nohup setsid`), weil das Web-Terminal beim Stoppen abbricht. Danach `/tmp`-Auszug löschen (enthält Zugangsdaten). Tokens, die nach dem Backup rotiert wurden, müssen neu angemeldet werden.
+- **Planer-Eingabe:** `ha_observation.manager` ist das **geplante** Verwaltungssystem (Integration: `native_ha`), `existing_manager` der Ist-Zustand (`none` oder `native_ha`); `manager: none` führt zu `ha_manager_conflict`.
+- Zählungen in `core.config_entries` per HA-API prüfen; die Datei wird kompakt neu geschrieben, ein `grep` auf `"domain": "delivery"` kann dann 0 liefern.
