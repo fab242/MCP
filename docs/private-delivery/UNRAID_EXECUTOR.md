@@ -1,0 +1,103 @@
+# Unraid-Ausführer (U4a) – Einmal-Container für Unraid
+
+**Nur Code und Offline-Tests. Nichts ist installiert oder gestartet; ein Merge installiert nichts.**
+Live-Vorbereitung (U4b) und Pilotlauf (U4c) brauchen je eine eigene Unraid-Live-Freigabe.
+
+## Zweck
+
+Der Ausführer bringt genau einen vom Eigentümer gepinnten, signaturgeprüften Container-Release auf
+Unraid und kann ihn zurücknehmen. Pilot: `flex-lyrics-aligner` → Container `flex-lyrics-aligner`,
+Image `ghcr.io/fab242/flex-lyrics-aligner@sha256:…`.
+
+```
+Eigentümer (Unraid-Terminal: docker run --rm … Pin als Argumente)
+   │
+   ├─GET──▶ Bridge (Kandidat des signierten Releases, Sigstore bereits dort geprüft)
+   │
+   └─ Docker-Socket ─▶ pull per Digest → neuer Container (Name …-mcpnew, Konfiguration 1:1 vom alten)
+                       → alter Container stoppen, Daten sichern, umbenennen (…-prev), neuer startet
+                       → bis 300 s auf „healthy“ warten, sonst automatisch zurück
+```
+
+## Bestandteile
+
+| Pfad | Inhalt |
+|---|---|
+| `tools/unraid_executor/core.py` | Pin, Kandidatenprüfung, Konfigurationsklon, Sicherung, Tausch, Rollback |
+| `tools/unraid_executor/dockerapi.py` | Docker-Engine-API über den Unix-Socket: nur feste Aufrufe, Allowlists |
+| `tools/unraid_executor/bridge.py` | Bridge-Client: ein fester GET-Pfad, kein Proxy, keine Redirects |
+| `tools/unraid_executor/__main__.py` | Einmal-Lauf: Argumente lesen, handeln, eine JSON-Zeile ausgeben |
+| `deploy/unraid-executor/Dockerfile` | gepinntes Basis-Image, kopiert nur `tools/unraid_executor` |
+
+Alles nur Python-Standardbibliothek; das Dockerfile installiert nichts.
+
+## Freigabe und Sicherheit
+
+- **Freigabe = Pin des Eigentümers.** Projekt, Version, Commit und Image-Digest werden beim Start im
+  eigenen Terminal getippt. Kein Port, keine Steuerung aus dem Chat, kein Dauerdienst.
+- **Doppelter Pin.** Der Kandidat der Bridge (signaturgeprüft, mit Operator-Pin) muss in Projekt,
+  Repository, Commit, Version, Zieltyp, Image und Digest dem Pin entsprechen und `deployment_authorized:
+  false` tragen; die Mindestversion von Unraid wird gegen `/etc/unraid-version` geprüft.
+- **Feste Ziele.** Die Projektliste steht im Code (`core.TARGETS`): je Projekt genau ein
+  Containername und ein GHCR-Repository. Die Docker-Schicht kennt keine freie Anfrage: Containernamen
+  müssen aus der festen Menge stammen (`<name>`, `-prev`, `-mcpnew`, `-replaced`), gezogen werden nur
+  `repo@sha256:…` dieses Repositories, Löschen nie mit `force` und nie mit Volumes.
+- **Konfiguration 1:1.** Der neue Container wird unter dem Namen `…-mcpnew` aus der Konfiguration des
+  alten angelegt (Umgebung, Ports, Bind-Mounts, Neustartrichtlinie, Labels, …); nur das Image ändert
+  sich. Was nur aus dem alten Image stammt, übernimmt das neue Image. Vor dem Stoppen wird verglichen
+  (Host-Konfiguration, Mounts, Umgebung, Labels, Healthcheck); Abweichung → Abbruch ohne Ausfallzeit.
+  Nicht unterstützt (Abbruch): anderer Netzwerkmodus als `bridge`, anonyme Volumes.
+- **Alter Container bleibt.** Er wird gestoppt, in `…-prev` umbenannt und aufbewahrt. Jeder Fehler nach
+  dem Stoppen (Sicherung, Umbenennen, Start, Gesundheitsprüfung) stellt ihn automatisch wieder her.
+  Eine frühere `…-prev` wird erst unmittelbar vor dem Umbenennen entfernt.
+- **Sicherung.** Bei gestopptem alten Container: `/data` als tar (Symlinks als Links, Sonderdateien
+  verboten, höchstens 1 GiB / 200 000 Einträge) mit SHA-256, danach gelesen und geprüft; dazu eine Kopie
+  der Unraid-Vorlage. Ablage unter `/state/backup/<Projekt>/`, es bleiben die letzten drei.
+- **Vorlage.** Nach erfolgreichem Start wird nur der Wert von `<Repository>` in der einen
+  eingebundenen Vorlagendatei auf den Digest gesetzt (sonst springt ein Apply in der Oberfläche auf
+  `:latest` zurück). Fehler hier machen den gelungenen Tausch nicht rückgängig (`template: FAILED`).
+- **Sperre.** Ein Sperrdatei-Lock verhindert parallele Läufe; ein abgebrochener Lauf hinterlässt eine
+  `pending`-Markierung, `install` verweigert dann (`interrupted_install_run_rollback`), `rollback` räumt auf.
+- **Ausgabe:** genau eine JSON-Zeile mit festen Codes; Umgebungswerte (z. B. `ALIGNER_TOKEN`), Pfade und
+  das Bridge-Token werden nie ausgegeben.
+- **Grenze:** Der Docker-Socket ist root-äquivalent. Deshalb nur Einmal-Start durch den Eigentümer,
+  kein Netzwerkzugang außer zur Bridge und zum Docker-Socket, keine Argumente außer dem Pin.
+
+## Aktionen
+
+| Aktion | Wirkung |
+|---|---|
+| `check` | Kandidat prüfen, laufenden Container mit dem Pin vergleichen (`IDENTICAL`/`DIFFERENT`); schreibt nichts |
+| `install` | siehe oben; identischer Stand → `ALREADY_INSTALLED` |
+| `rollback` | `…-prev` zurück, neuen Container entfernen, Vorlage wiederherstellen (nur wenn unverändert) |
+
+Abweichung vom Plan (U4a-Entwurf): **Daten werden nicht automatisch zurückgespielt.** Die Sicherung
+ist verifiziert abgelegt; eine Wiederherstellung ist ein bewusster manueller Schritt (Container
+stoppen, `tar -C <Ziel> -xf …`, Prüfsumme vorher mit `sha256sum -c`). Das Löschen von Datenordnern
+gehört nicht in dieses Werkzeug.
+
+## Start (Vorschau für U4b/U4c, Pfade/Token erst dort festgelegt)
+
+```
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /mnt/user/appdata/flex-lyrics-aligner:/target/data:ro \
+  -v /mnt/user/appdata/mcp-unraid-executor:/state \
+  -v /boot/config/plugins/dockerMan/templates-user/my-flex-lyrics-aligner.xml:/target/template.xml \
+  -v /etc/unraid-version:/target/unraid-version:ro \
+  -v <Token-Datei>:/run/secrets/bridge_token:ro \
+  -e EXECUTOR_BRIDGE_URL=http://<Bridge-Adresse>:<Port> \
+  <Executor-Image> install --project flex-lyrics-aligner --version X.Y.Z \
+  --source-commit <40 Hex> --digest sha256:<64 Hex>
+```
+
+Erreichbarkeit der Bridge, Token-Eintrag in `clients.json`, Image-Bau und Pfade klärt U4b.
+
+## Offene Risiken
+
+- Die Neuanlage könnte eine Einstellung übersehen, die der Vergleich nicht kennt: abgemildert durch den
+  Vergleich vor dem Stoppen, die Beibehaltung des alten Containers und den Auto-Rollback.
+- Datenformat-Änderungen zwischen Versionen: Sicherung vorhanden, Rückspielen manuell.
+- Schreibzugriff auf `/boot/config` (eine Vorlagendatei, mit Sicherung).
+- Unraid-Oberfläche zeigt kurz einen zusätzlichen gestoppten Eintrag `…-prev`.
+- Erste echte Läufe (U4c) sind der Test gegen die reale Docker-API; Offline-Tests nutzen Attrappen.
