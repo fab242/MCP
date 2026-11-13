@@ -150,11 +150,12 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 
 ## U4c – erste Live-Läufe des Unraid-Ausführers, Befunde und Korrektur (13.11.2026)
 
-**Status:** Korrektur im PR (R3), nicht gemergt; Merge, neuer Quellstand auf Unraid und erneuter `install` jeweils mit eigener Freigabe.
+**Status:** Korrektur gemergt (PR #55, `main` `6a98cd3`); Pilot am 13.11.2026 erfolgreich abgeschlossen (`install`, `rollback`, `install`).
 
 - Zwei Abbrüche vor der Ausfallzeit, beide ohne Auswirkung auf den laufenden Container, die Vorlage und den Zustand: (1) Anlegen des Klons überschritt das 60-s-Limit, `…-mcpnew` blieb zurück; (2) `clone_mismatch`, weil Docker beim Anlegen für ein nie gesetztes `HostConfig.OomKillDisable` (`null`) den Standard `false` einträgt.
 - **Entscheidung:** Ist ein HostConfig-Feld im alten Container `null`, darf es im neuen nur einen „aus/leer“-Wert haben (`null`, `false`, `0`, `""`, leer); ein wahrer Wert bleibt `clone_mismatch`. Gesetzte Werte bleiben exakt verglichen (Gegenprobe im Test, auch `false`). Die Prüfung bleibt damit fail-closed für alles, was der Eigentümer tatsächlich eingestellt hat und für unerwartete Standardwerte der Engine. Aus dem unabhängigen Review übernommen: Schranke für den neuen Wert, ursprünglicher Fehlercode bleibt beim Scheitern des Aufräumens.
 - **Entscheidung:** Fürs Anlegen gilt ein eigenes Limit (600 s), und das Anlegen liegt im Aufräum-Block, damit ein halb angelegter Container nicht zurückbleibt.
+- **Ergebnis des Pilots:** Der Weg Git → Unraid per Ausführer ist für den Aligner nachgewiesen. Der Rollback geschieht über den behaltenen alten Container (`…-prev`); die Unraid-Vorlage wird dabei nur zurückgeschrieben, wenn sie noch dem vom Ausführer geschriebenen Stand entspricht. Daten werden weiter nicht automatisch zurückgespielt (Sicherung mit Prüfsumme vorhanden). Die Eingabe langer Befehle am Unraid-Terminal wurde bei etwa 1.800 Zeichen abgeschnitten; der Ausführer wies die unvollständigen Pins vor jeder Aktion ab (`invalid_pin`). Künftig Befehle in kurzen Teilen mit Variablen geben.
 - Die Diagnose lief als einmaliges Skript aus dem Chat (legt `…-mcpnew` an, vergleicht, entfernt ihn; gibt nur Feldnamen aus) und wird nicht ins Repository übernommen.
 - Nebenbefund (kein Fehler des Ausführers): Der Aligner-Container war durch den Kernel (globaler Speichermangel auf dem Server, Container ohne Speicherlimit, `Restart=no`) beendet worden und wurde mit Freigabe gestartet. Ob ein Speicherlimit oder eine Neustart-Regel gesetzt wird, ist eine eigene Entscheidung; der Ausführer übernimmt beides 1:1.
 
