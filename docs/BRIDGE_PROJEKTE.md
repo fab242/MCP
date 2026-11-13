@@ -1,0 +1,26 @@
+# Bridge-Projekte: Statusliste
+
+Lesbare Übersicht über die Anbindung der Fachprojekte an die Bridge. Single Source of Truth bleibt `bridge-policy.toml` und `planner-projects.toml` auf Unraid; diese Liste ist eine Doku-Kopie und muss bei Änderungen nachgezogen werden.
+
+Stand: 13.11.2026. Die vier Ebenen je Projekt: **A** GitHub-App-Zugriff, **B** Release-Workflow und Tag-Ruleset, **C** Bridge-Policy und Planer-Eintrag, **D** Ausführer je Zielart.
+
+| Projekt | Zielart | Welle | A | B | C | D | Stand / Notiz |
+|---|---|---|---|---|---|---|---|
+| Delivery | ha_integration | – | ja | ja | ja | ja (native HA-App) | angebunden (U3c); Bridge-Policy-Eintrag und HA-Schritte je Freigabe |
+| flex-lyrics-aligner | unraid_container | – | ja | ja | ja | ja (U4c-Pilot) | angebunden; Aligner-Hinweise zu `create-tag-once` offen |
+| spotify-flex | ha_integration | 1 | ja | nein | nein | nein | Pilot Welle 1 beschlossen (13.11.2026); Tag `v1.0.1` ohne Assets, kein Release-Workflow |
+| ha-spotify-flex-app | ha_app | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Zielart noch zu prüfen |
+| spotify-flex-flow-card | ha_frontend | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Deploy-Workflow ist manuell und live |
+| haushaltsplan-dashboard | unraid_container | 2 | ja | nein | nein | nein | Build und Veröffentlichung zuerst klären (kein GHCR) |
+| SDUI | unklar | 2 | ja | nein | nein | nein | Betriebsort und Artefaktform klären |
+| HA-Automatisierung | keiner | nicht anbinden | ja | nein | nein | nein | kein Release-Artefakt |
+| HomeAssistant | keiner | nicht anbinden | ja | nein | nein | nein | Umfang undokumentiert |
+| einkaufsliste | unklar | nicht anbinden | ja | nein | nein | nein | Umfang undokumentiert |
+| MCP | keiner | Infrastruktur | ja | nein | nein | nein | Infrastruktur selbst, kein Release-Artefakt |
+
+Hinweis: Die Spalte A zeigt den Stand der GitHub-App-Installation 180779341. Sie enthält 13 Repos, darunter `fab242/ai-project-sync` und `fab242/Spotify-Flex-App`. Beide sind bewusst im Zugriff belassen (Entscheidung 13.11.2026), aber keine Release-Projekte.
+
+## Pflege
+- Bei Aufnahme eines Projekts: Zeile aktualisieren, sobald eine Ebene erledigt ist.
+- Bei Beendigung: Zeile auf „beendet“ mit Datum setzen; Entzug des App-Zugriffs ist eine eigene Entscheidung.
+- Vierteljährliche Kontrolle: Repos der App-Installation, Bridge-Policy und Planer vergleichen (siehe U6).
