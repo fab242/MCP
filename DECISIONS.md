@@ -148,6 +148,16 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - **Planer-Eingabe:** `ha_observation.manager` ist das **geplante** Verwaltungssystem (Integration: `native_ha`), `existing_manager` der Ist-Zustand (`none` oder `native_ha`); `manager: none` führt zu `ha_manager_conflict`.
 - Zählungen in `core.config_entries` per HA-API prüfen; die Datei wird kompakt neu geschrieben, ein `grep` auf `"domain": "delivery"` kann dann 0 liefern.
 
+## U4c – erste Live-Läufe des Unraid-Ausführers, Befunde und Korrektur (13.11.2026)
+
+**Status:** Korrektur im PR (R3), nicht gemergt; Merge, neuer Quellstand auf Unraid und erneuter `install` jeweils mit eigener Freigabe.
+
+- Zwei Abbrüche vor der Ausfallzeit, beide ohne Auswirkung auf den laufenden Container, die Vorlage und den Zustand: (1) Anlegen des Klons überschritt das 60-s-Limit, `…-mcpnew` blieb zurück; (2) `clone_mismatch`, weil Docker beim Anlegen für ein nie gesetztes `HostConfig.OomKillDisable` (`null`) den Standard `false` einträgt.
+- **Entscheidung:** Ist ein HostConfig-Feld im alten Container `null`, darf es im neuen nur einen „aus/leer“-Wert haben (`null`, `false`, `0`, `""`, leer); ein wahrer Wert bleibt `clone_mismatch`. Gesetzte Werte bleiben exakt verglichen (Gegenprobe im Test, auch `false`). Die Prüfung bleibt damit fail-closed für alles, was der Eigentümer tatsächlich eingestellt hat und für unerwartete Standardwerte der Engine. Aus dem unabhängigen Review übernommen: Schranke für den neuen Wert, ursprünglicher Fehlercode bleibt beim Scheitern des Aufräumens.
+- **Entscheidung:** Fürs Anlegen gilt ein eigenes Limit (600 s), und das Anlegen liegt im Aufräum-Block, damit ein halb angelegter Container nicht zurückbleibt.
+- Die Diagnose lief als einmaliges Skript aus dem Chat (legt `…-mcpnew` an, vergleicht, entfernt ihn; gibt nur Feldnamen aus) und wird nicht ins Repository übernommen.
+- Nebenbefund (kein Fehler des Ausführers): Der Aligner-Container war durch den Kernel (globaler Speichermangel auf dem Server, Container ohne Speicherlimit, `Restart=no`) beendet worden und wurde mit Freigabe gestartet. Ob ein Speicherlimit oder eine Neustart-Regel gesetzt wird, ist eine eigene Entscheidung; der Ausführer übernimmt beides 1:1.
+
 ## U4a – Unraid-Ausführer als Einmal-Container (12.11.2026)
 
 **Status:** PR (R3); Merge, Live-Vorbereitung (U4b) und Pilot (U4c) jeweils mit eigener Freigabe.

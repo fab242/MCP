@@ -41,7 +41,8 @@ class _UnixConnection(http.client.HTTPConnection):
 
 class DockerApi:
     def __init__(self, socket_path: str, *, containers, image_repo: str,
-                 connection_factory=None, timeout: float = 60.0, pull_timeout: float = 300.0):
+                 connection_factory=None, timeout: float = 60.0, pull_timeout: float = 300.0,
+                 create_timeout: float = 600.0):
         if (type(socket_path) is not str or not socket_path.startswith("/")
                 or not isinstance(containers, (set, frozenset, tuple, list))
                 or not containers or any(type(c) is not str or not _NAME.fullmatch(c) for c in containers)
@@ -52,6 +53,7 @@ class DockerApi:
         self._repo = image_repo
         self._timeout = timeout
         self._pull_timeout = pull_timeout
+        self._create_timeout = create_timeout  # the first create from a freshly pulled image can be slow
         self._factory = connection_factory or (lambda timeout: _UnixConnection(self._socket, timeout))
 
     # ---- helpers -------------------------------------------------------------
@@ -155,7 +157,8 @@ class DockerApi:
     def create_container(self, name: str, body: dict) -> None:
         if type(body) is not dict:
             raise ExecutorError("docker_config_invalid")
-        status, _ = self._request("POST", "/containers/create?name=%s" % self._name(name), body)
+        status, _ = self._request(
+            "POST", "/containers/create?name=%s" % self._name(name), body, timeout=self._create_timeout)
         if status != 201:
             raise ExecutorError("container_create_failed")
 

@@ -122,9 +122,34 @@ Erreichbarkeit der Bridge, Token-Eintrag in `clients.json`, Image-Bau und Pfade 
 - Schreibzugriff auf `/boot/config` (eine Vorlagendatei, mit Sicherung).
 - Unraid-Oberfläche zeigt kurz einen zusätzlichen gestoppten Eintrag `…-prev`.
 - Erste echte Läufe (U4c) sind der Test gegen die reale Docker-API; Offline-Tests nutzen Attrappen
-  (insbesondere die Normalisierung der Host-Konfiguration durch die echte Engine). Vor U4c empfohlen:
-  Probelauf gegen einen Wegwerf-Container.
+  (insbesondere die Normalisierung der Host-Konfiguration durch die echte Engine). Ein Wegwerf-Container
+  wurde nicht gebraucht: `install` vergleicht den Klon vor der Ausfallzeit und bricht sonst ohne Eingriff
+  ab (siehe Befunde unten, genau das ist am 13.11.2026 passiert).
 - Das Bridge-Token geht per HTTP: nur Loopback (`--network container:mcp-release-bridge`) oder LAN
   nach bewusster Entscheidung in U4b.
 - Gleichzeitiges Starten des alten Containers über die Oberfläche während der Sicherung wird erkannt
   (erneute Prüfung nach der Sicherung → Abbruch, alter Container läuft).
+
+## Befunde aus den ersten Live-Läufen (U4c, 13.11.2026)
+
+Beide Abbrüche geschahen **vor** der Ausfallzeit; der laufende Container, die Vorlage und der
+Zustandsordner blieben unverändert.
+
+1. **`docker_unavailable` beim Anlegen des Klons.** Das erste Anlegen eines Containers aus einem frisch
+   geladenen, großen Image (3,8 GB) dauerte länger als das Standardlimit von 60 s pro Docker-Aufruf; der
+   Container entstand trotzdem und blieb als `…-mcpnew` (Status `Created`) zurück, weil das Anlegen
+   außerhalb des Aufräum-Blocks lag. Korrektur: eigenes Limit fürs Anlegen (`create_timeout`, 600 s) und
+   das Anlegen liegt im Aufräum-Block; scheitert das Aufräumen selbst, bleibt der ursprüngliche Fehlercode
+   erhalten. Ein beim nächsten Lauf noch vorhandener `…-mcpnew` wurde auch vorher schon vor dem Anlegen
+   entfernt.
+2. **`clone_mismatch` wegen `HostConfig.OomKillDisable`.** Im alten Container steht dort `null` (nie
+   gesetzt), die Engine trägt beim Anlegen den Standard `false` ein. Alle anderen Felder, Mounts,
+   Umgebungsvariablen, Labels und der Healthcheck stimmten überein (einmaliger Diagnoselauf, der nur
+   Feldnamen ausgibt). Korrektur: Ist ein HostConfig-Feld im alten Container `null`, darf es im neuen
+   nur einen „aus/leer“-Wert haben (`null`, `false`, `0`, `""`, leere Liste/Objekt); ein „wahrer“ Wert
+   ist weiter `clone_mismatch`. Gesetzte Werte (auch `false`, `0`, leere Listen) bleiben exakt verglichen.
+   Ob die Engine für weitere Felder abweichende Standardwerte einträgt (z. B. gefüllte Listen), zeigt erst
+   der nächste Live-Lauf; der Diagnoselauf fand nur `OomKillDisable`.
+
+Beobachtung zum Betrieb: Das Herunterladen von ~3,8 GB dauert mehrere Minuten, das Terminal bleibt bis zur
+einzigen JSON-Ausgabezeile still. Das Fortschrittsprotokoll des Pulls blieb unter der Grenze von 64 MB.
