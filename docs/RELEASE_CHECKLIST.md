@@ -1,0 +1,51 @@
+# Release-Checkliste (signierte Releases, Owner-Schritte)
+
+**Geltungsbereich und Stand:** Abgeleitet aus `docs/RELEASE.md` des Repos `fab242/flex-lyrics-aligner`
+(main `6b601c6`, Zielart Unraid-Container, OCI-Image). Delivery (HA-Integration, ZIP) hat dieselbe
+Struktur, aber eigene Workflow-Eingaben und ein eigenes Ruleset-Verhalten; vor dem ersten Einsatz dort
+`docs/RELEASE.md` von Delivery gegenlesen und diese Liste anpassen. Diese Datei ersetzt keine Freigabe:
+jeder Schritt mit Wirkung nach außen bleibt eine eigene, ausdrückliche Entscheidung des Eigentümers.
+
+Ziel: weniger Kopierfehler und weniger Einzelbefehle, **ohne** eine Kontrolle zu entfernen. Bleiben müssen
+die externe Ed25519-Freigabe (Schlüssel und Passphrase nur beim Eigentümer), das Tag-Ruleset, die getrennte
+Zustimmung zu öffentlichem Push und öffentlichem Rekor-Eintrag und der gepinnte Kandidat in der Bridge.
+
+## Einmalig vorbereiten
+| Was | Wo | Befehl / Prüfung |
+|---|---|---|
+| Werkzeuge vorhanden | Terminal, in dem signiert wird | `command -v python3 git openssl; python3 --version; openssl version` – nötig: Python ≥ 3.11, git, OpenSSL ≥ 3.0 |
+| Öffentlichen Schlüssel ablegen | neben dem Schlüssel, Rechte 600 | `openssl pkey -in <approver.pem> -pubout -out <approver.pub.pem>` (fragt die Passphrase) |
+| Fingerprint vergleichen | selbes Terminal | `openssl pkey -pubin -in <approver.pub.pem> -outform DER \| tail -c 32 \| sha256sum` muss dem Wert `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256` in `release_tools/lib.py` des Projekt-Repos entsprechen |
+
+Offene Frage: Auf welchem Rechner wird signiert? Der Schlüssel liegt laut U5c auf Unraid
+(`/mnt/disk1/secure/delivery-release-approver/`); ob dort Python und git verfügbar sind, ist hier nicht
+belegt und mit dem Befehl oben zu prüfen.
+
+## Ablauf je Release
+| # | Schritt | Ort | Hinweis / Prüfung |
+|---|---|---|---|
+| 1 | Version im Code stimmt (`aligner/__init__.py` bzw. `manifest.json`), Änderungen gemergt | GitHub | Tag muss `v<VERSION>` heißen und zur Version passen |
+| 2 | Leichtgewichtiges Tag `v<VERSION>` auf den freigegebenen Commit setzen | je nach vereinbartem Verfahren (heute: temporärer Tag-Helfer-Workflow; Vorschlag, noch nicht beschlossen: `git tag v<VERSION> <SHA> && git push origin v<VERSION>` vom eigenen Rechner) | `git cat-file -t refs/tags/v<VERSION>` muss `commit` ausgeben (kein annotiertes Tag) |
+| 3 | Kandidat starten: Actions → `release-candidate.yml`, **Ref = der Tag** (Reiter „Tags“) | Browser | Eingabe `push_ack` = `AUTHORIZE_PUBLIC_ALIGNER_CANDIDATE_<voller 40-stelliger SHA>` (separate Zustimmung). Warten, bis `logic`, `push`, `e2e`, `report` grün sind; Digest aus dem `report`-Job notieren |
+| 4 | Sauberen Checkout auf genau diesen Commit anlegen | Signier-Terminal | `git fetch --tags`, `git checkout --detach <SHA>`, `git status --porcelain` muss leer sein |
+| 5 | **Freigabe erzeugen und signieren** (15-Minuten-Fenster beginnt hier) | Signier-Terminal | `python3 -m tools.release_approve --repo-dir <checkout> --tag v<VERSION> --commit <SHA> --digest sha256:<…> --key <approver.pem> --pub <approver.pub.pem>` (aus dem MCP-Repo). Das Programm prüft Checkout, Tag, gepinnten Fingerprint, verlangt die erneute Eingabe des Tags, lässt `openssl` nach der Passphrase fragen, prüft die Signatur lokal und gibt drei öffentliche Werte aus |
+| 6 | Release-Lauf: Actions → `release.yml`, **Ref = der Tag** | Browser | Fünf Eingaben: `image_digest`, `public_log_ack` = `I_AUTHORIZE_PUBLIC_SIGSTORE_LOG` (nur nach separater Zustimmung, unumkehrbarer öffentlicher Rekor-Eintrag), `approval_payload_b64`, `approval_signature_b64`, `approval_public_key_b64`. Felder nach dem Einfügen zurücklesen, bevor abgeschickt wird. Erst nach Schritt 5 und innerhalb der 15 Minuten |
+| 7 | Prüfen und veröffentlichen | Browser | Lauf grün (`authorize`, `sign`, `verify`); Artefakt `…-signed-verified` laden; Release auf dem Tag anlegen, `release-manifest.json` und `release-manifest.sigstore.json` anhängen |
+| 8 | Bridge-Kandidat eintragen | Unraid-Terminal | Sicherung von `bridge-policy.toml`, Block mit Version, Quellcommit, Digest ergänzen, mit `load_settings` prüfen, Neustart in der Reihenfolge Bridge → Planer → Weiterleiter; `update_check` muss Pin und Release als identisch zeigen |
+| 9 | Installieren (eigene Live-Freigabe) | Unraid-Terminal | Ausführer `check`, dann `install` mit Version, Quellcommit und Digest als Argumenten; danach `check` = `IDENTICAL`, Gesundheit und Planer-Drift prüfen; Rollback ist über `rollback` möglich |
+
+Nur **Schritt 5 bis 6** stehen unter Zeitdruck (höchstens 15 Minuten zwischen Signatur und Start des Laufs). Alles
+andere kann ohne Eile erledigt werden. Schritt 5 kann beliebig oft wiederholt werden; jede Freigabe hat eine neue
+Einmalzahl und gilt nur für diesen Tag, Commit und Digest.
+
+## Typische Fehlerbilder
+- **Jobs übersprungen:** Eingabe nicht zeichengenau (verstecktes Zeichen beim Einfügen), oder der Workflow wurde auf `main` statt auf dem Tag gestartet (Reiter „Tags“ wählen).
+- **`DENIED … not the approved commit`:** Checkout steht auf einem anderen Commit; Schritt 4 wiederholen.
+- **`DENIED … fingerprint pinned`:** falsche Schlüsseldatei oder falsches Projekt; nicht weitermachen.
+- **Freigabe abgelaufen:** Schritt 5 erneut starten, dann Schritt 6 sofort.
+- **Digest ändert sich zwischen Kandidat und Release-Lauf:** abbrechen; der Workflow prüft das ohnehin und verweigert.
+
+## Was das Hilfsprogramm bewusst nicht tut
+Es lädt nichts hoch, startet keinen Workflow, veröffentlicht nichts, liest den privaten Schlüssel nie selbst und
+kennt die Passphrase nicht (nur `openssl` fragt danach). Es hat keine Option, die Bestätigung zu überspringen.
+Seine Ausgabe enthält nur öffentliche Werte; die Ergebnisdatei liegt in einem Ordner mit Rechten 700.
