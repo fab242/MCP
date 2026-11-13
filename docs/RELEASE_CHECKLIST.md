@@ -13,13 +13,24 @@ Zustimmung zu öffentlichem Push und öffentlichem Rekor-Eintrag und der gepinnt
 ## Einmalig vorbereiten
 | Was | Wo | Befehl / Prüfung |
 |---|---|---|
-| Werkzeuge vorhanden | Terminal, in dem signiert wird | `command -v python3 git openssl; python3 --version; openssl version` – nötig: Python ≥ 3.11, git, OpenSSL ≥ 3.0 |
+| Werkzeuge vorhanden | Terminal, in dem signiert wird | `command -v python3 git openssl; python3 --version; openssl version` – nötig: Python ≥ 3.9 (Helfer und Aligner-`release_tools` mit 3.9 geprüft), git, OpenSSL ≥ 3.0 |
 | Öffentlichen Schlüssel ablegen | neben dem Schlüssel, Rechte 600 | `openssl pkey -in <approver.pem> -pubout -out <approver.pub.pem>` (fragt die Passphrase) |
-| Fingerprint vergleichen | selbes Terminal | `openssl pkey -pubin -in <approver.pub.pem> -outform DER \| tail -c 32 \| sha256sum` muss dem Wert `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256` in `release_tools/lib.py` des Projekt-Repos entsprechen |
+| Fingerprint vergleichen | selbes Terminal | `python3 -c "import hashlib,subprocess;d=subprocess.run(['openssl','pkey','-pubin','-in','<approver.pub.pem>','-outform','DER'],capture_output=True,check=True).stdout;print(len(d),d[:12].hex(),hashlib.sha256(d[12:]).hexdigest())"` muss `44 302a300506032b6570032100 <Fingerprint>` ausgeben, Fingerprint = `TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256` in `release_tools/lib.py` des Projekt-Repos. Nicht `… \| tail -c 32 \| sha256sum` verwenden: im Unraid-Terminal lieferte das einen leeren Hash (`e3b0c442…b855`) |
+| Repo-Zugang | GitHub (Browser) | Fein-PAT nur lesen (Contents: read), nur die Release-Repos und `MCP`, mit Ablaufdatum; nur im Passwortmanager. git ohne Credential-Helper nutzen (`git -c credential.helper= …`), Token bei der Abfrage als Password einfügen. Ein 403 „Write access … not granted“ heißt: Repo fehlt im Token |
+| Helfer bereitstellen | Signier-Terminal | `tools/release_approve.py` aus einem MCP-Checkout auf dem gemergten Commit kopieren (Rechte 600) und den SHA-256 mit dem Wert aus dem PR vergleichen (`sha256sum -c`). Die Datei braucht nur die Standardbibliothek und läuft allein (`python3 release_approve.py …`) |
 
-Offene Frage: Auf welchem Rechner wird signiert? Der Schlüssel liegt laut U5c auf Unraid
-(`/mnt/disk1/secure/delivery-release-approver/`); ob dort Python und git verfügbar sind, ist hier nicht
-belegt und mit dem Befehl oben zu prüfen.
+### Einrichtung auf Unraid (Ist-Stand, 13.11.2026)
+| Pfad (alle `drwx------ root`) | Inhalt |
+|---|---|
+| `/mnt/disk1/secure/delivery-release-approver/` | `approver-ed25519.pem` (verschlüsselt), `approver.pub.pem` |
+| `/mnt/disk1/secure/release-approve/` | `release_approve.py`, `release_approve.py.sha256`, `work/` (je Lauf ein Unterordner, danach löschen) |
+| `/mnt/disk1/secure/release-checkouts/` | git-Klone je Projekt (`flex-lyrics-aligner/`, `MCP/`; Delivery beim ersten Delivery-Release) |
+
+**Jeder Terminal-Block beginnt mit** `export GIT_PAGER=cat PAGER=cat; umask 077`:
+- Ohne `umask 077` legt die Unraid-Shell neue Dateien für alle schreibbar an (`drwxrwxrwx`); falls passiert: `chmod -R go-rwx <ordner>` (git bleibt sauber).
+- Ohne Pager-Abschaltung öffnet git `less` (auch bei leerer Ausgabe); eingefügte Folgezeilen landen dann als Tastendrücke im Pager. Mit `q` verlassen und den Block erneut ausführen.
+
+Kein Container mountet diese Ordner. *Tools → New Permissions* bzw. *Docker Safe New Perms* setzen Rechte zurück; vor jedem Lauf `ls -ld` prüfen.
 
 ## Ablauf je Release
 | # | Schritt | Ort | Hinweis / Prüfung |
@@ -27,9 +38,10 @@ belegt und mit dem Befehl oben zu prüfen.
 | 1 | Version im Code stimmt (`aligner/__init__.py` bzw. `manifest.json`), Änderungen gemergt | GitHub | Tag muss `v<VERSION>` heißen und zur Version passen |
 | 2 | Leichtgewichtiges Tag `v<VERSION>` auf den freigegebenen Commit setzen | je nach vereinbartem Verfahren (heute: temporärer Tag-Helfer-Workflow; Vorschlag, noch nicht beschlossen: `git tag v<VERSION> <SHA> && git push origin v<VERSION>` vom eigenen Rechner) | `git cat-file -t refs/tags/v<VERSION>` muss `commit` ausgeben (kein annotiertes Tag) |
 | 3 | Kandidat starten: Actions → `release-candidate.yml`, **Ref = der Tag** (Reiter „Tags“) | Browser | Eingabe `push_ack` = `AUTHORIZE_PUBLIC_ALIGNER_CANDIDATE_<voller 40-stelliger SHA>` (separate Zustimmung). Warten, bis `logic`, `push`, `e2e`, `report` grün sind; Digest aus dem `report`-Job notieren |
-| 4 | Sauberen Checkout auf genau diesen Commit anlegen | Signier-Terminal | `git fetch --tags`, `git checkout --detach <SHA>`, `git status --porcelain` muss leer sein |
-| 5 | **Freigabe erzeugen und signieren** (15-Minuten-Fenster beginnt hier) | Signier-Terminal | `python3 -m tools.release_approve --repo-dir <checkout> --tag v<VERSION> --commit <SHA> --digest sha256:<…> --key <approver.pem> --pub <approver.pub.pem>` (aus dem MCP-Repo). Das Programm prüft Checkout, Tag, gepinnten Fingerprint, verlangt die erneute Eingabe des Tags, lässt `openssl` nach der Passphrase fragen, prüft die Signatur lokal und gibt drei öffentliche Werte aus |
+| 4 | Sauberen Checkout auf genau diesen Commit anlegen | Signier-Terminal | `git -c credential.helper= fetch --tags origin`, `git checkout -q --detach <SHA>`, `git status --porcelain` muss leer sein, `git cat-file -t refs/tags/v<VERSION>` = `commit` |
+| 5 | **Freigabe erzeugen und signieren** (15-Minuten-Fenster beginnt hier) | Signier-Terminal | `python3 <pfad>/release_approve.py --repo-dir <checkout> --tag v<VERSION> --commit <SHA> --digest sha256:<…> --key <approver.pem> --pub <approver.pub.pem> --work-dir <arbeitsordner>` (Unraid: Pfade siehe oben; im MCP-Checkout alternativ `python3 -m tools.release_approve …`). Das Programm prüft Checkout, Tag, gepinnten Fingerprint, verlangt die erneute Eingabe des Tags, lässt `openssl` nach der Passphrase fragen, prüft die Signatur lokal und gibt drei öffentliche Werte aus |
 | 6 | Release-Lauf: Actions → `release.yml`, **Ref = der Tag** | Browser | Fünf Eingaben: `image_digest`, `public_log_ack` = `I_AUTHORIZE_PUBLIC_SIGSTORE_LOG` (nur nach separater Zustimmung, unumkehrbarer öffentlicher Rekor-Eintrag), `approval_payload_b64`, `approval_signature_b64`, `approval_public_key_b64`. Felder nach dem Einfügen zurücklesen, bevor abgeschickt wird. Erst nach Schritt 5 und innerhalb der 15 Minuten |
+| 6a | Arbeitsordner leeren | Signier-Terminal | nach dem Start des Laufs: `rm -rf <arbeitsordner>/release-approve-*` (enthält nur öffentliche Werte) |
 | 7 | Prüfen und veröffentlichen | Browser | Lauf grün (`authorize`, `sign`, `verify`); Artefakt `…-signed-verified` laden; Release auf dem Tag anlegen, `release-manifest.json` und `release-manifest.sigstore.json` anhängen |
 | 8 | Bridge-Kandidat eintragen | Unraid-Terminal | Sicherung von `bridge-policy.toml`, Block mit Version, Quellcommit, Digest ergänzen, mit `load_settings` prüfen, Neustart in der Reihenfolge Bridge → Planer → Weiterleiter; `update_check` muss Pin und Release als identisch zeigen |
 | 9 | Installieren (eigene Live-Freigabe) | Unraid-Terminal | Ausführer `check`, dann `install` mit Version, Quellcommit und Digest als Argumenten; danach `check` = `IDENTICAL`, Gesundheit und Planer-Drift prüfen; Rollback ist über `rollback` möglich |
@@ -43,6 +55,7 @@ Einmalzahl und gilt nur für diesen Tag, Commit und Digest.
 - **`DENIED … not the approved commit`:** Checkout steht auf einem anderen Commit; Schritt 4 wiederholen.
 - **`DENIED … fingerprint pinned`:** falsche Schlüsseldatei oder falsches Projekt; nicht weitermachen.
 - **Freigabe abgelaufen:** Schritt 5 erneut starten, dann Schritt 6 sofort.
+- **Probelauf ohne Signatur:** bei der Tag-Abfrage nichts eintippen, nur Enter drücken (Abbruch vor der Passphrase). Wer den Tag eintippt und die Passphrase eingibt, erzeugt eine echte, 15 Minuten gültige Freigabe; nicht benutzen und ablaufen lassen.
 - **Digest ändert sich zwischen Kandidat und Release-Lauf:** abbrechen; der Workflow prüft das ohnehin und verweigert.
 
 ## Was das Hilfsprogramm bewusst nicht tut
