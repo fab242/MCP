@@ -242,7 +242,11 @@ def verify_clone(old: dict, old_image: dict, new: dict, new_ref: str, keep_keys=
     image_cfg = _dict(old_image.get("Config"))
     if new_cfg.get("Image") != new_ref or not new_cfg or not new_host:
         raise ExecutorError("clone_mismatch")
-    if any(new_host.get(k) != v for k, v in old_host.items()):
+    # A null in the old HostConfig means "never set" (e.g. OomKillDisable): Docker fills its default
+    # in when it creates the container (false). That may only ever be an "off/empty" value: anything
+    # truthy there is a mismatch. Every value that was actually set is compared exactly.
+    if any((new_host.get(k) != v) if v is not None else bool(new_host.get(k))
+           for k, v in old_host.items()):
         raise ExecutorError("clone_mismatch")
     if any(type(m) is not dict or m.get("Type") != "bind" for m in new.get("Mounts") or []):
         raise ExecutorError("new_image_volume")
@@ -602,8 +606,10 @@ def install(ctx: Context, pin: Pin) -> dict:
         # -- no downtime yet: pull, create under a temporary name, compare, clear the older spare --
         _pull_and_verify(ctx, pin)
         _remove_if_present(ctx, target.staged)
-        docker.create_container(target.staged, clone_body(old, old_image, pin.reference, keep_keys))
+        body = clone_body(old, old_image, pin.reference, keep_keys)
         try:
+            # creating is inside the guard: a request that times out may still leave the container behind
+            docker.create_container(target.staged, body)
             created = docker.inspect_container(target.staged)
             if created is None:
                 raise ExecutorError("clone_mismatch")
@@ -611,7 +617,10 @@ def install(ctx: Context, pin: Pin) -> dict:
             previous_removed = docker.inspect_container(target.previous) is not None
             _remove_if_present(ctx, target.previous)
         except ExecutorError:
-            _remove_if_present(ctx, target.staged)
+            try:
+                _remove_if_present(ctx, target.staged)
+            except ExecutorError:
+                pass  # keep the original code; a leftover …-mcpnew is removed by the next run
             raise
         # -- downtime starts --
         stamp = _stamp(ctx)

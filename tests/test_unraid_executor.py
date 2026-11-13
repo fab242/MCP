@@ -326,6 +326,38 @@ class CloneTests(Base):
         no_health["Config"]["Healthcheck"] = None
         self.assertEqual(self.code(core.verify_clone, old, image, no_health, ref), "healthcheck_missing")
 
+    def test_verify_clone_ignores_only_unset_host_settings(self):
+        """Docker fills defaults into settings the old container never set (null -> false)."""
+        old, image = self.docker.containers[PROJECT], self.docker.images[OLD_ID]
+        ref = IMAGE + "@" + NEW_DIGEST
+        self.docker.pull_digest(NEW_DIGEST)
+        old["HostConfig"]["OomKillDisable"] = None
+        self.docker.create_container(self.target.staged, core.clone_body(old, image, ref))
+        created = self.docker.containers[self.target.staged]
+        created["HostConfig"]["OomKillDisable"] = False  # what the engine really reports
+        core.verify_clone(old, image, created, ref)
+        # a setting the owner did set is still compared exactly, including false-like values
+        old["HostConfig"]["Privileged"] = False
+        for value in (True, None):
+            broken = copy.deepcopy(created)
+            broken["HostConfig"]["Privileged"] = value
+            with self.subTest(privileged=value):
+                self.assertEqual(self.code(core.verify_clone, old, image, broken, ref), "clone_mismatch")
+        old["HostConfig"]["OomKillDisable"] = True
+        self.assertEqual(self.code(core.verify_clone, old, image, created, ref), "clone_mismatch")
+        # the engine default for an unset setting may only be an "off/empty" value, never a truthy one
+        old["HostConfig"]["OomKillDisable"] = None
+        for value in (False, None, 0, "", [], {}):
+            fine = copy.deepcopy(created)
+            fine["HostConfig"]["OomKillDisable"] = value
+            with self.subTest(default=value):
+                core.verify_clone(old, image, fine, ref)
+        for value in (True, 1, "x", ["a"], {"a": 1}):
+            broken = copy.deepcopy(created)
+            broken["HostConfig"]["OomKillDisable"] = value
+            with self.subTest(truthy=value):
+                self.assertEqual(self.code(core.verify_clone, old, image, broken, ref), "clone_mismatch")
+
 
 class CheckTests(Base):
     def test_check_different_then_identical_and_read_only(self):
@@ -480,6 +512,51 @@ class InstallTests(Base):
     def test_stale_staged_container_is_cleaned_up(self):
         self.docker.containers[self.target.staged] = copy.deepcopy(self.docker.containers[PROJECT])
         self.assertEqual(core.install(self.ctx, pin())["result"], "INSTALLED")
+
+    def test_engine_default_for_an_unset_setting_does_not_block_the_install(self):
+        self.docker.containers[PROJECT]["HostConfig"]["OomKillDisable"] = None
+        real_create = self.docker.create_container
+
+        def create_like_the_engine(name, body):
+            real_create(name, body)
+            self.docker.containers[name]["HostConfig"]["OomKillDisable"] = False
+
+        self.docker.create_container = create_like_the_engine
+        self.assertEqual(core.install(self.ctx, pin())["result"], "INSTALLED")
+
+    def test_create_that_fails_but_leaves_a_container_is_cleaned_up_before_downtime(self):
+        real_create = self.docker.create_container
+
+        def create_then_time_out(name, body):
+            real_create(name, body)
+            raise ExecutorError("docker_unavailable")
+
+        self.docker.create_container = create_then_time_out
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "docker_unavailable")
+        self.assertNotIn(self.target.staged, self.docker.containers)
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertNotIn("stop_container", self.docker.calls)
+        self.assertEqual(self.template_bytes(), TEMPLATE)
+        self.assertFalse(os.path.exists(os.path.join(self.state_root, "state", PROJECT + ".json")))  # no pending
+
+    def test_failed_cleanup_keeps_the_original_error_code(self):
+        real_create = self.docker.create_container
+
+        def create_then_time_out(name, body):
+            real_create(name, body)
+            raise ExecutorError("docker_unavailable")
+
+        self.docker.create_container = create_then_time_out
+        self.docker.fail["remove_container"] = "container_remove_failed"
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "docker_unavailable")
+        self.assertTrue(self.docker.containers[PROJECT]["State"]["Running"])
+        self.assertNotIn("stop_container", self.docker.calls)
+
+    def test_create_failure_without_a_leftover_reports_its_code(self):
+        self.docker.fail["create_container"] = "container_create_failed"
+        self.assertEqual(self.code(core.install, self.ctx, pin()), "container_create_failed")
+        self.assertNotIn(self.target.staged, self.docker.containers)
+        self.assertNotIn("stop_container", self.docker.calls)
 
     def test_lock_prevents_parallel_runs(self):
         import fcntl
@@ -918,6 +995,38 @@ class DockerApiTests(unittest.TestCase):
             self.api.create_container("flex-lyrics-aligner-mcpnew", {})
         with self.assertRaises(ExecutorError):
             self.api.stop_container(PROJECT, 9999)
+
+    def test_creating_gets_its_own_longer_timeout(self):
+        timeouts = []
+
+        class Conn:
+            def __init__(self, timeout):
+                timeouts.append(timeout)
+                self.method = None
+
+            def request(self, method, path, **kwargs):
+                self.method = method
+
+            def getresponse(self):
+                outer = self
+
+                class Response:
+                    status = 201 if outer.method == "POST" else 200
+
+                    def read(self, amount=-1):
+                        return b"{}"
+
+                return Response()
+
+            def close(self):
+                pass
+
+        api = DockerApi("/x.sock", containers=core.TARGETS[PROJECT].names, image_repo=IMAGE,
+                        connection_factory=Conn, timeout=5, create_timeout=77)
+        api.create_container("flex-lyrics-aligner-mcpnew", {"Image": "x"})
+        api.inspect_container(PROJECT)
+        self.assertEqual(timeouts, [77, 5])
+        self.assertEqual(DockerApi("/x.sock", containers=[PROJECT], image_repo=IMAGE)._create_timeout, 600.0)
 
     def test_unreachable_socket(self):
         api = DockerApi(os.path.join(self.tmp.name, "none.sock"), containers=[PROJECT], image_repo=IMAGE)
