@@ -148,6 +148,16 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - **Planer-Eingabe:** `ha_observation.manager` ist das **geplante** Verwaltungssystem (Integration: `native_ha`), `existing_manager` der Ist-Zustand (`none` oder `native_ha`); `manager: none` führt zu `ha_manager_conflict`.
 - Zählungen in `core.config_entries` per HA-API prüfen; die Datei wird kompakt neu geschrieben, ein `grep` auf `"domain": "delivery"` kann dann 0 liefern.
 
+## Aligner-Container: Speicherlimit und Neustart-Regel (13.11.2026)
+
+**Status:** auf Unraid umgesetzt (Live-Freigabe 13.11.2026); Sicherung der alten Vorlage unter `/mnt/disk1/secure/u4d-limit-20261113T152542/`.
+
+- **Anlass:** Am 13.11.2026 um 00:15 lief der Server (15 GB RAM, kein Swap) in einen globalen Speichermangel; der Kernel beendete den Aligner-Prozess bei 5,37 GiB (er wuchs noch). Mit `Restart=no` blieb der Aligner bis 09:33 aus. Der übrige Server brauchte zu dem Zeitpunkt rund 9 GB, im Normalbetrieb rund 5,8 GB plus etwa 2 GB RAM-Dateisystem.
+- **Entscheidung:** `--memory=5g --memory-swap=5g --restart=on-failure:3` als ExtraParams in der Unraid-Vorlage, Container per Unraid neu angelegt (Image unverändert auf Digest). Ein Limit über 5,5 GB (zunächst 7 GB erwogen) hätte den Vorfall nicht verhindert. Mit 5 GiB scheitert ein so großer Auftrag weiter, beendet dann aber nur den Aligner und nicht zufällig einen anderen Dienst; danach startet er höchstens dreimal neu (keine Dauerschleife wie bei `unless-stopped`).
+- Docker meldet `MemorySwap=-1` statt 5 GiB; ohne Swap auf dem Server ist das wirkungslos. Wird später Swap eingerichtet, Wert neu prüfen.
+- **Folgen für den Unraid-Ausführer:** Limit und Neustart-Regel werden beim nächsten `install` 1:1 geklont und vor der Ausfallzeit verglichen. Die Vorlage entspricht nicht mehr dem vom Ausführer geschriebenen Hash; ein `rollback` stellt sie deshalb nicht selbst zurück (nur den Container), wie vorgesehen.
+- Ursache des hohen Bedarfs einzelner Aufträge bleibt ein eigenes Thema im Repo `flex-lyrics-aligner`.
+
 ## U4c – erste Live-Läufe des Unraid-Ausführers, Befunde und Korrektur (13.11.2026)
 
 **Status:** Korrektur gemergt (PR #55, `main` `6a98cd3`); Pilot am 13.11.2026 erfolgreich abgeschlossen (`install`, `rollback`, `install`).
