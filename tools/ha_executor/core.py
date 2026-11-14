@@ -66,6 +66,7 @@ class Target:
 # Fixed allowlist. Adding a project is a reviewed code change, never an option.
 TARGETS = {
     "Delivery": Target("Delivery", "fab242/Delivery", "ha_integration", "delivery"),
+    "spotify-flex": Target("spotify-flex", "fab242/spotify-flex", "ha_integration", "spotify_flex"),
 }
 
 

@@ -1,7 +1,7 @@
 # Local Home Assistant app: one-shot update executor (U3). Not installed by a merge.
 # The owner's pin in the options is the installation approval; see docs/private-delivery/HA_EXECUTOR.md.
 name: "MCP Update Executor"
-version: "0.1.0"
+version: "0.2.0"
 slug: "mcp_update_executor"
 description: "Installs one owner-pinned release (SHA-256 checked here, signature checked by the release bridge) into its fixed integration folder, then exits."
 arch:
@@ -27,7 +27,7 @@ options:
   bridge_token: ""
 schema:
   action: "list(check|install|rollback)"
-  project: "list(Delivery)"
+  project: "list(Delivery|spotify-flex)"
   version: "str"
   source_commit: "str"
   digest: "str"

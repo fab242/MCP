@@ -8,7 +8,7 @@ Stand: 13.11.2026. Die vier Ebenen je Projekt: **A** GitHub-App-Zugriff, **B** R
 |---|---|---|---|---|---|---|---|
 | Delivery | ha_integration | – | ja | ja | ja | ja (native HA-App) | angebunden (U3c); Bridge-Policy-Eintrag und HA-Schritte je Freigabe |
 | flex-lyrics-aligner | unraid_container | – | ja | ja | ja | ja (U4c-Pilot) | angebunden; Aligner-Hinweise zu `create-tag-once` offen |
-| spotify-flex | ha_integration | 1 | ja | nein | nein | nein | Pilot Welle 1 beschlossen (13.11.2026); Tag `v1.0.1` ohne Assets, kein Release-Workflow |
+| spotify-flex | ha_integration | 1 | ja | ja (v1.0.2 signiert, 14.11.2026) | nein | in Vorbereitung (Ausführer kennt das Projekt im Code, App noch nicht neu bereitgestellt) | Pilot Welle 1; Release `v1.0.2` veröffentlicht; Bridge-Policy, Planer-Eintrag und HA-App-Update je eigene Live-Freigabe |
 | ha-spotify-flex-app | ha_app | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Zielart noch zu prüfen |
 | spotify-flex-flow-card | ha_frontend | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Deploy-Workflow ist manuell und live |
 | haushaltsplan-dashboard | unraid_container | 2 | ja | nein | nein | nein | Build und Veröffentlichung zuerst klären (kein GHCR) |

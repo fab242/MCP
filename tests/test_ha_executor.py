@@ -120,6 +120,42 @@ class PinTests(unittest.TestCase):
             self.assertEqual(code_of(self, Pin, *fields), "invalid_pin")
 
 
+class SpotifyFlexTargetTests(unittest.TestCase):
+    def test_target_is_fixed_and_separate_from_delivery(self):
+        target = core.TARGETS["spotify-flex"]
+        self.assertEqual((target.repository, target.kind, target.domain, target.relative),
+                         ("fab242/spotify-flex", "ha_integration", "spotify_flex",
+                          "custom_components/spotify_flex"))
+        self.assertNotEqual(target.relative, core.TARGETS["Delivery"].relative)
+        Pin("spotify-flex", "1.0.2", COMMIT, "sha256:" + "a" * 64)
+        for bad in ("spotify_flex", "Spotify-Flex", "spotify-flex-flow-card", "ha-spotify-flex-app"):
+            self.assertEqual(code_of(self, Pin, bad, "1.0.2", COMMIT, "sha256:" + "a" * 64),
+                             "invalid_pin")
+
+    def test_archive_must_carry_the_spotify_flex_domain_and_pinned_version(self):
+        def archive(domain, version):
+            return make_zip({"manifest.json": json.dumps({"domain": domain, "version": version}).encode(),
+                             "__init__.py": b"# x\n"})
+        data = archive("spotify_flex", "1.0.2")
+        pin = Pin("spotify-flex", "1.0.2", COMMIT, "sha256:" + hashlib.sha256(data).hexdigest())
+        self.assertIn("manifest.json", core.verify_archive(data, pin))
+        for domain, version in (("delivery", "1.0.2"), ("spotify_flex", "1.0.1")):
+            bad = archive(domain, version)
+            bad_pin = Pin("spotify-flex", "1.0.2", COMMIT, "sha256:" + hashlib.sha256(bad).hexdigest())
+            self.assertEqual(code_of(self, core.verify_archive, bad, bad_pin), "archive_manifest_mismatch")
+
+    def test_candidate_for_other_repository_is_refused(self):
+        data = make_zip({"manifest.json": json.dumps({"domain": "spotify_flex", "version": "1.0.2"}).encode()})
+        pin = Pin("spotify-flex", "1.0.2", COMMIT, "sha256:" + hashlib.sha256(data).hexdigest())
+        good = candidate(pin)
+        good.update(project_id="spotify-flex", source_repository="fab242/spotify-flex")
+        self.assertEqual(core.check_candidate(good, pin, "2026.11.1")["restart_required"],
+                         good["activation"]["restart_required"])
+        evil = dict(good, source_repository="fab242/Delivery")
+        self.assertEqual(code_of(self, core.check_candidate, evil, pin, "2026.11.1"),
+                         "candidate_pin_mismatch")
+
+
 class CandidateTests(unittest.TestCase):
     def setUp(self):
         self.pin = pin_for(make_zip())
@@ -637,14 +673,14 @@ class PackageTests(unittest.TestCase):
     def test_app_config_has_no_api_access_and_one_mount(self):
         text = self.read("deploy", "ha-executor", "config.yaml")
         for line in ("startup: once", "boot: manual", "host_network: false", "hassio_api: false",
-                     "homeassistant_api: false", '  project: "list(Delivery)"',
+                     "homeassistant_api: false", '  project: "list(Delivery|spotify-flex)"',
                      '  action: "list(check|install|rollback)"', '  bridge_token: "password"'):
             self.assertIn(line + "\n", text)
         self.assertEqual(text.count("- type:"), 1)
         self.assertIn("  - type: homeassistant_config\n    read_only: false\n    path: /config\n", text)
         for word in ("privileged", "ports:", "docker_api", "full_access", "ingress", "auth_api"):
             self.assertNotIn(word, text)
-        self.assertEqual(set(core.TARGETS), {"Delivery"})
+        self.assertEqual(set(core.TARGETS), {"Delivery", "spotify-flex"})
 
     def test_executor_imports_standard_library_only(self):
         import ast
