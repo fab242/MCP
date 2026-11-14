@@ -6,6 +6,7 @@ stub ``release_tools`` package, no network, no real approval key, no passphrase.
 import argparse
 import base64
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -43,6 +44,29 @@ print(base64.urlsafe_b64encode(raw).decode().rstrip("="))
 '''
 
 
+STUB_ZIP_CLI = '''
+import argparse, base64, json, os, time
+ap = argparse.ArgumentParser()
+sub = ap.add_subparsers(dest="c", required=True)
+p = sub.add_parser("approval-payload")
+for name in ("tag", "commit", "digest", "output", "sign-input"):
+    p.add_argument("--" + name, required=True)
+p.add_argument("--release-id", type=int, required=True)
+p.add_argument("--asset-id", type=int, required=True)
+a = ap.parse_args()
+doc = {"ref": "refs/tags/" + a.tag, "source_commit": a.commit, "artifact_sha256": a.digest,
+       "draft_release_id": a.release_id, "asset_id": a.asset_id,
+       "expires_at": int(time.time()) + 900, "nonce": "0" * 32}
+override = os.environ.get("STUB_OVERRIDE")
+if override:
+    doc.update(json.loads(override))
+raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+open(a.output, "wb").write(raw)
+open(a.sign_input, "wb").write(b"TEST-DOMAIN\\x00" + raw)
+print(base64.urlsafe_b64encode(raw).decode().rstrip("="))
+'''
+
+
 def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True,
                           env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
@@ -64,11 +88,11 @@ class ReleaseApproveTests(unittest.TestCase):
         self.repo = self.tmp / "repo"
         self.make_repo(self.fingerprint)
 
-    def make_repo(self, fingerprint):
+    def make_repo(self, fingerprint, cli=STUB_CLI):
         shutil.rmtree(self.repo, ignore_errors=True)
         (self.repo / "release_tools").mkdir(parents=True)
         (self.repo / "release_tools" / "__init__.py").write_text("")
-        (self.repo / "release_tools" / "cli.py").write_text(STUB_CLI)
+        (self.repo / "release_tools" / "cli.py").write_text(cli)
         (self.repo / "release_tools" / "lib.py").write_text(
             f'TRUSTED_APPROVER_ED25519_PUBLIC_KEY_SHA256 = "{fingerprint}"\n')
         sh(["git", "init", "-q", "-b", "main"], self.repo)
@@ -217,6 +241,89 @@ class ReleaseApproveTests(unittest.TestCase):
         self.assertNotIn("PRIVATE KEY", printed)
 
 
+    # --- ZIP releases (draft release ID and asset ID bound in the payload) -------------------
+
+    def zip_repo(self):
+        self.make_repo(self.fingerprint, cli=STUB_ZIP_CLI)
+
+    def test_zip_success_binds_ids_and_digest(self):
+        self.zip_repo()
+        result = self.run_ok(release_id="440405416", asset_id="123456789")
+        raw = base64.urlsafe_b64decode(result["values"]["approval_payload_b64"] + "==")
+        doc = json.loads(raw)
+        self.assertEqual((doc["artifact_sha256"], doc["draft_release_id"], doc["asset_id"]),
+                         (DIGEST, 440405416, 123456789))
+        self.assertNotIn("image_digest", doc)
+        sig = base64.urlsafe_b64decode(result["values"]["approval_signature_b64"] + "==")
+        Ed25519PublicKey.from_public_bytes(self.pub_raw).verify(sig, DOMAIN + raw)
+        self.assertEqual(sh(["git", "status", "--porcelain"], self.repo).strip(), "")
+
+    def test_ids_must_be_given_together(self):
+        self.zip_repo()
+        for over in ({"release_id": "1"}, {"asset_id": "1"}):
+            with self.subTest(over=over), mock.patch.object(ra, "_run", wraps=ra._run) as spy, \
+                    self.assertRaisesRegex(ra.ApprovalError, "together"):
+                self.run_ok(**over)
+            self.assertEqual(spy.call_args_list, [])
+
+    def test_id_formats_refused(self):
+        self.zip_repo()
+        for bad in ("0", "01", "-1", "abc", "1.0", " 1", "1" * 16, ""):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ra.ApprovalError, "positive decimal"):
+                self.run_ok(release_id=bad, asset_id="5")
+            with self.subTest(bad=bad), self.assertRaisesRegex(ra.ApprovalError, "positive decimal"):
+                self.run_ok(release_id="5", asset_id=bad)
+
+    def test_zip_project_without_ids_refused(self):
+        self.zip_repo()
+        with self.assertRaisesRegex(ra.ApprovalError, "failed"):
+            self.run_ok()
+
+    def test_container_project_with_ids_refused(self):
+        with self.assertRaisesRegex(ra.ApprovalError, "failed"):
+            self.run_ok(release_id="1", asset_id="2")
+
+    def test_zip_payload_id_mismatch_refused_before_signing(self):
+        self.zip_repo()
+        for override in ({"draft_release_id": 9}, {"asset_id": 9}, {"draft_release_id": "1"},
+                         {"asset_id": True}, {"artifact_sha256": "sha256:" + "b" * 64}):
+            with self.subTest(override=override), \
+                    mock.patch.dict(os.environ, {"STUB_OVERRIDE": json.dumps(override)}), \
+                    mock.patch.object(ra, "_run", wraps=ra._run) as spy, \
+                    self.assertRaisesRegex(ra.ApprovalError, "does not match"):
+                self.run_ok(release_id="1", asset_id="1")
+            self.assertFalse(any(call.args[0][:2] == ["openssl", "pkeyutl"] for call in spy.call_args_list))
+
+    def test_mixed_payload_kinds_refused(self):
+        self.zip_repo()
+        with mock.patch.dict(os.environ, {"STUB_OVERRIDE": json.dumps({"image_digest": DIGEST})}), \
+                self.assertRaisesRegex(ra.ApprovalError, "container approval"):
+            self.run_ok(release_id="1", asset_id="1")
+        payload = self.tmp / "p.json"
+        payload.write_text(json.dumps({"ref": "refs/tags/v1.2.3", "source_commit": self.commit,
+                                       "image_digest": DIGEST, "expires_at": 1, "asset_id": 1}))
+        with self.assertRaisesRegex(ra.ApprovalError, "ZIP release approval"):
+            ra.read_payload(payload, tag="v1.2.3", commit=self.commit, digest=DIGEST)
+
+    def test_confirmation_shows_ids(self):
+        out = io.StringIO()
+        ra.confirm("v1.2.3", "0" * 40, DIGEST, 0, ask=lambda _p: "v1.2.3", out=out, ids=(7, 8))
+        self.assertIn("draft   7", out.getvalue())
+        self.assertIn("asset   8", out.getvalue())
+
+    def test_cli_zip_mode(self):
+        self.zip_repo()
+        argv = ["--repo-dir", str(self.repo), "--tag", "v1.2.3", "--commit", self.commit,
+                "--digest", DIGEST, "--release-id", "11", "--asset-id", "22", "--key", str(self.key),
+                "--pub", str(self.pub), "--work-dir", str(self.tmp)]
+        with mock.patch("builtins.input", return_value="v1.2.3"), mock.patch("sys.stdout") as out:
+            self.assertEqual(ra.main(argv), 0)
+        printed = "".join(call.args[0] for call in out.write.call_args_list)
+        self.assertIn("approval_payload_b64=", printed)
+        with mock.patch("builtins.input", return_value="v1.2.3"):
+            self.assertEqual(ra.main(argv[:10] + argv[12:]), 1)  # release ID without asset ID
+
+
 class PureFunctionTests(unittest.TestCase):
     def test_b64url_has_no_padding(self):
         self.assertEqual(ra.b64url(b"\xff\xfe"), "__4")
@@ -224,6 +331,13 @@ class PureFunctionTests(unittest.TestCase):
 
     def test_check_inputs_accepts_valid(self):
         ra.check_inputs("v0.0.1", "0" * 40, "sha256:" + "f" * 64)
+
+    def test_check_ids(self):
+        self.assertIsNone(ra.check_ids(None, None))
+        self.assertEqual(ra.check_ids("1", "999999999999999"), (1, 999999999999999))
+        for bad in ((1, "2"), ("1", 2), (None, "2"), ("2", None)):
+            with self.subTest(bad=bad), self.assertRaises(ra.ApprovalError):
+                ra.check_ids(*bad)
 
 
 if __name__ == "__main__":
