@@ -14,6 +14,11 @@ Security properties:
 - Signing needs the owner to retype the tag. Signing IS the consent to the public Sigstore log
   because that consent is part of the signed payload. There is no ``--yes`` option.
 - Nothing is uploaded, started or published. The output only contains public values.
+
+Two payload kinds are supported, matching the project's own ``release_tools``:
+- container image (no IDs): payload binds ``image_digest``;
+- ZIP release (``--release-id`` and ``--asset-id`` given): payload binds ``artifact_sha256``,
+  ``draft_release_id`` and ``asset_id``. Both IDs are required together; mixing kinds is refused.
 """
 from __future__ import annotations
 
@@ -34,7 +39,10 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+NUMERIC_ID = re.compile(r"[1-9][0-9]{0,14}")
 PAYLOAD_KEYS = ("ref", "source_commit", "image_digest", "expires_at")
+ZIP_PAYLOAD_KEYS = ("ref", "source_commit", "artifact_sha256", "draft_release_id", "asset_id", "expires_at")
+ID_FIELDS = ("draft_release_id", "asset_id")
 
 
 class ApprovalError(Exception):
@@ -52,6 +60,18 @@ def check_inputs(tag: str, commit: str, digest: str) -> None:
         raise ApprovalError("Commit must be 40 lowercase hex characters")
     if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
         raise ApprovalError("Digest must be sha256: plus 64 lowercase hex characters")
+
+
+def check_ids(release_id, asset_id) -> tuple[int, int] | None:
+    """Both IDs or neither. Returns the integers, or None for a container-image approval."""
+    if release_id is None and asset_id is None:
+        return None
+    if release_id is None or asset_id is None:
+        raise ApprovalError("--release-id and --asset-id must be given together")
+    for name, value in (("Release ID", release_id), ("Asset ID", asset_id)):
+        if not isinstance(value, str) or not NUMERIC_ID.fullmatch(value):
+            raise ApprovalError(f"{name} must be a positive decimal number without leading zero")
+    return int(release_id), int(asset_id)
 
 
 def _run(cmd: list[str], *, cwd: Path | None = None, interactive: bool = False,
@@ -113,26 +133,40 @@ def public_key_raw(pub_pem: Path) -> bytes:
     return raw[len(ED25519_SPKI_PREFIX):]
 
 
-def read_payload(path: Path, *, tag: str, commit: str, digest: str) -> tuple[bytes, dict]:
+def read_payload(path: Path, *, tag: str, commit: str, digest: str,
+                 ids: tuple[int, int] | None = None) -> tuple[bytes, dict]:
     raw = path.read_bytes()
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeError) as exc:
         raise ApprovalError("Payload is not valid JSON") from exc
-    if not isinstance(doc, dict) or any(key not in doc for key in PAYLOAD_KEYS):
+    keys = PAYLOAD_KEYS if ids is None else ZIP_PAYLOAD_KEYS
+    if not isinstance(doc, dict) or any(key not in doc for key in keys):
         raise ApprovalError("Payload misses expected fields")
+    if ids is None:
+        if any(key in doc for key in ID_FIELDS) or "artifact_sha256" in doc:
+            raise ApprovalError("Payload is a ZIP release approval; pass --release-id and --asset-id")
+        digest_ok = doc["image_digest"] == digest
+    else:
+        if "image_digest" in doc:
+            raise ApprovalError("Payload is a container approval; do not pass release or asset IDs")
+        digest_ok = (doc["artifact_sha256"] == digest
+                     and all(type(doc[k]) is int and doc[k] == v for k, v in zip(ID_FIELDS, ids)))
     if (doc["ref"] != f"refs/tags/{tag}" or doc["source_commit"] != commit
-            or doc["image_digest"] != digest or type(doc["expires_at"]) is not int):
-        raise ApprovalError("Payload does not match tag, commit and digest")
+            or not digest_ok or type(doc["expires_at"]) is not int):
+        raise ApprovalError("Payload does not match tag, commit, digest or IDs")
     return raw, doc
 
 
-def confirm(tag: str, commit: str, digest: str, expires_at: int, *, ask=input, out=sys.stderr) -> None:
+def confirm(tag: str, commit: str, digest: str, expires_at: int, *, ask=input, out=sys.stderr,
+            ids: tuple[int, int] | None = None) -> None:
     left = max(0, expires_at - int(time.time()))
     print("\nYou are about to sign an approval that includes consent to a PUBLIC, "
           "irreversible Sigstore log entry.", file=out)
-    print(f"  tag     {tag}\n  commit  {commit}\n  digest  {digest}\n  valid   {left // 60} min {left % 60} s",
-          file=out)
+    print(f"  tag     {tag}\n  commit  {commit}\n  digest  {digest}", file=out)
+    if ids is not None:
+        print(f"  draft   {ids[0]}\n  asset   {ids[1]}", file=out)
+    print(f"  valid   {left // 60} min {left % 60} s", file=out)
     try:
         answer = ask(f"Type the tag ({tag}) to sign, anything else aborts: ")
     except (EOFError, KeyboardInterrupt) as exc:
@@ -143,6 +177,7 @@ def confirm(tag: str, commit: str, digest: str, expires_at: int, *, ask=input, o
 
 def run(args, *, ask=input, now=time.time) -> dict:
     check_inputs(args.tag, args.commit, args.digest)
+    ids = check_ids(getattr(args, "release_id", None), getattr(args, "asset_id", None))
     repo, key, pub = Path(args.repo_dir), Path(args.key), Path(args.pub)
     if not key.is_file() or not pub.is_file():
         raise ApprovalError("Key file or public key file not found "
@@ -156,12 +191,14 @@ def run(args, *, ask=input, now=time.time) -> dict:
     work = Path(tempfile.mkdtemp(prefix="release-approve-", dir=args.work_dir))
     work.chmod(0o700)
     payload_file, to_sign, sig_file = work / "approval.json", work / "approval-to-sign.bin", work / "approval.sig"
+    id_args = [] if ids is None else ["--release-id", str(ids[0]), "--asset-id", str(ids[1])]
     _run([sys.executable, "-m", "release_tools.cli", "approval-payload", "--tag", args.tag,
-          "--commit", args.commit, "--digest", args.digest, "--output", str(payload_file),
+          "--commit", args.commit, "--digest", args.digest, *id_args, "--output", str(payload_file),
           "--sign-input", str(to_sign)], cwd=repo, env=_tool_env())
-    raw_payload, doc = read_payload(payload_file, tag=args.tag, commit=args.commit, digest=args.digest)
+    raw_payload, doc = read_payload(payload_file, tag=args.tag, commit=args.commit, digest=args.digest,
+                                    ids=ids)
 
-    confirm(args.tag, args.commit, args.digest, doc["expires_at"], ask=ask)
+    confirm(args.tag, args.commit, args.digest, doc["expires_at"], ask=ask, ids=ids)
     _run(["openssl", "pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(to_sign),
           "-out", str(sig_file)], interactive=True)
     signature = sig_file.read_bytes()
@@ -192,6 +229,10 @@ def main(argv=None) -> int:
     ap.add_argument("--tag", required=True)
     ap.add_argument("--commit", required=True)
     ap.add_argument("--digest", required=True)
+    ap.add_argument("--release-id", default=None,
+                    help="ZIP releases only: numeric ID of the draft release (with --asset-id)")
+    ap.add_argument("--asset-id", default=None,
+                    help="ZIP releases only: numeric ID of the uploaded ZIP asset (with --release-id)")
     ap.add_argument("--key", required=True, help="encrypted Ed25519 private key (PEM); only passed to openssl")
     ap.add_argument("--pub", required=True, help="matching public key (PEM)")
     ap.add_argument("--work-dir", default=None, help="parent for the temporary folder (default: system temp)")
