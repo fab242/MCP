@@ -131,6 +131,22 @@ class ReleaseApproveTests(unittest.TestCase):
         for value in values.values():
             self.assertNotIn("=", value)
 
+    def test_dry_run_stops_before_prompt_signature_and_output(self):
+        calls = []
+        before = set(self.tmp.iterdir())
+        with mock.patch.object(ra, "_run", wraps=ra._run) as spy:
+            result = ra.run(self.args(dry_run=True), ask=lambda _p: calls.append(_p) or "v1.2.3")
+        self.assertEqual(result, {"dry_run": True})
+        self.assertEqual(calls, [])
+        self.assertFalse(any("openssl" in c.args[0][0] for c in spy.call_args_list))
+        self.assertEqual(set(self.tmp.iterdir()), before)
+
+    def test_dry_run_still_refuses_wrong_tag_target(self):
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "two"], self.repo)
+        new = sh(["git", "rev-parse", "HEAD"], self.repo).strip()
+        with self.assertRaises(ra.ApprovalError):
+            ra.run(self.args(dry_run=True, commit=new), ask=lambda _p: "v1.2.3")
+
     def test_output_file_private_and_contains_no_key_material(self):
         result = self.run_ok()
         mode = stat.S_IMODE(result["file"].stat().st_mode)
