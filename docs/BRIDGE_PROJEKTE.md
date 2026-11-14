@@ -2,13 +2,13 @@
 
 Lesbare Übersicht über die Anbindung der Fachprojekte an die Bridge. Single Source of Truth bleibt `bridge-policy.toml` und `planner-projects.toml` auf Unraid; diese Liste ist eine Doku-Kopie und muss bei Änderungen nachgezogen werden.
 
-Stand: 13.11.2026. Die vier Ebenen je Projekt: **A** GitHub-App-Zugriff, **B** Release-Workflow und Tag-Ruleset, **C** Bridge-Policy und Planer-Eintrag, **D** Ausführer je Zielart.
+Stand: 14.11.2026. Die vier Ebenen je Projekt: **A** GitHub-App-Zugriff, **B** Release-Workflow und Tag-Ruleset, **C** Bridge-Policy und Planer-Eintrag, **D** Ausführer je Zielart.
 
 | Projekt | Zielart | Welle | A | B | C | D | Stand / Notiz |
 |---|---|---|---|---|---|---|---|
 | Delivery | ha_integration | – | ja | ja | ja | ja (native HA-App) | angebunden (U3c); Bridge-Policy-Eintrag und HA-Schritte je Freigabe |
 | flex-lyrics-aligner | unraid_container | – | ja | ja | ja | ja (U4c-Pilot) | angebunden; Aligner-Hinweise zu `create-tag-once` offen |
-| spotify-flex | ha_integration | 1 | ja | ja (v1.0.2 signiert, 14.11.2026) | nein | in Vorbereitung (Ausführer kennt das Projekt im Code, App noch nicht neu bereitgestellt) | Pilot Welle 1; Release `v1.0.2` veröffentlicht; Bridge-Policy, Planer-Eintrag und HA-App-Update je eigene Live-Freigabe |
+| spotify-flex | ha_integration | 1 | ja | ja (v1.0.2 signiert, 14.11.2026) | ja (Policy, Planer, Weiterleiter, 14.11.2026) | ja (HA-App 0.2.0; `check` = IDENTICAL) | angebunden; Pilot Welle 1. `v1.0.2` per HA-App installiert (14.11.2026), Rollback-Rundlauf und HA-Neustart offen |
 | ha-spotify-flex-app | ha_app | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Zielart noch zu prüfen |
 | spotify-flex-flow-card | ha_frontend | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Deploy-Workflow ist manuell und live |
 | haushaltsplan-dashboard | unraid_container | 2 | ja | nein | nein | nein | Build und Veröffentlichung zuerst klären (kein GHCR) |
