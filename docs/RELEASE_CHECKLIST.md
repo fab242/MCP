@@ -46,6 +46,12 @@ Kein Container mountet diese Ordner. *Tools → New Permissions* bzw. *Docker Sa
 | 8 | Bridge-Kandidat eintragen | Unraid-Terminal | Sicherung von `bridge-policy.toml`, Block mit Version, Quellcommit, Digest ergänzen, mit `load_settings` prüfen, Neustart in der Reihenfolge Bridge → Planer → Weiterleiter; `update_check` muss Pin und Release als identisch zeigen |
 | 9 | Installieren (eigene Live-Freigabe) | Unraid-Terminal | Ausführer `check`, dann `install` mit Version, Quellcommit und Digest als Argumenten; danach `check` = `IDENTICAL`, Gesundheit und Planer-Drift prüfen; Rollback ist über `rollback` möglich |
 
+**Browser-Schritte bei ZIP-Releases (Draft, Artefakt, Veröffentlichung):**
+- Release anlegen und ändern ist für Agenten über die API gesperrt (HTTP 403); Draft, Uploads und Veröffentlichung macht der Eigentümer im Browser. Der Draft ist für die API erst nach dem Speichern sichtbar.
+- Draft anlegen: Releases → „Draft a new release“, vorhandenen Tag wählen, ZIP hochladen, „Save draft“. Danach Release-ID und ZIP-Asset-ID lesen; sie gehen als `--release-id`/`--asset-id` in Schritt 5.
+- Die Bearbeiten-Adresse des Drafts (`…/releases/edit/untagged-<id>`) ändert sich nach jedem Speichern; die aktuelle Adresse immer aus der Releases-Seite nehmen.
+- Nach grünem Lauf: Artefakt `…-signed-verified` laden (Agenten erreichen den Speicherhost nicht), entpacken, `release-manifest.json` und `release-manifest.sigstore.json` im Draft hochladen, speichern, erst dann veröffentlichen. Danach per API Assets und Digests gegenprüfen.
+
 Nur **Schritt 5 bis 6** stehen unter Zeitdruck (höchstens 15 Minuten zwischen Signatur und Start des Laufs). Alles
 andere kann ohne Eile erledigt werden. Schritt 5 kann beliebig oft wiederholt werden; jede Freigabe hat eine neue
 Einmalzahl und gilt nur für diesen Tag, Commit und Digest.
@@ -55,7 +61,7 @@ Einmalzahl und gilt nur für diesen Tag, Commit und Digest.
 - **`DENIED … not the approved commit`:** Checkout steht auf einem anderen Commit; Schritt 4 wiederholen.
 - **`DENIED … fingerprint pinned`:** falsche Schlüsseldatei oder falsches Projekt; nicht weitermachen.
 - **Freigabe abgelaufen:** Schritt 5 erneut starten, dann Schritt 6 sofort.
-- **Probelauf ohne Signatur:** bei der Tag-Abfrage nichts eintippen, nur Enter drücken (Abbruch vor der Passphrase). Wer den Tag eintippt und die Passphrase eingibt, erzeugt eine echte, 15 Minuten gültige Freigabe; nicht benutzen und ablaufen lassen.
+- **Probelauf ohne Signatur:** Schritt 5 mit zusätzlichem `--dry-run` starten. Das Programm führt alle Prüfungen aus (Checkout, Tag, gepinnter Fingerprint, Payload) und endet mit „DRY RUN OK“, ohne Tag-Abfrage, Passphrase, Signatur oder Ausgabewerte. Ohne `--dry-run` erzeugt das Eintippen des Tags plus Passphrase eine echte, 15 Minuten gültige Freigabe (nicht benutzen, ablaufen lassen).
 - **Digest ändert sich zwischen Kandidat und Release-Lauf:** abbrechen; der Workflow prüft das ohnehin und verweigert.
 
 ## Was das Hilfsprogramm bewusst nicht tut

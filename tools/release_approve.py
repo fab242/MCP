@@ -27,6 +27,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -198,6 +199,11 @@ def run(args, *, ask=input, now=time.time) -> dict:
     raw_payload, doc = read_payload(payload_file, tag=args.tag, commit=args.commit, digest=args.digest,
                                     ids=ids)
 
+    if getattr(args, "dry_run", False):
+        # Everything above is verified; stop before any prompt, signature or output file.
+        shutil.rmtree(work, ignore_errors=True)
+        return {"dry_run": True}
+
     confirm(args.tag, args.commit, args.digest, doc["expires_at"], ask=ask, ids=ids)
     _run(["openssl", "pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(to_sign),
           "-out", str(sig_file)], interactive=True)
@@ -236,12 +242,17 @@ def main(argv=None) -> int:
     ap.add_argument("--key", required=True, help="encrypted Ed25519 private key (PEM); only passed to openssl")
     ap.add_argument("--pub", required=True, help="matching public key (PEM)")
     ap.add_argument("--work-dir", default=None, help="parent for the temporary folder (default: system temp)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="run all checks, then stop: no tag prompt, no passphrase, nothing signed or written")
     args = ap.parse_args(argv)
     try:
         result = run(args, ask=lambda prompt: input(prompt))
     except ApprovalError as exc:
         print(f"release-approve DENIED (nothing uploaded or published): {exc}", file=sys.stderr)
         return 1
+    if result.get("dry_run"):
+        print("\nDRY RUN OK: all checks passed. Nothing was signed, no approval was created.", file=sys.stderr)
+        return 0
     print(f"\nSignature verified locally. Valid for {result['remaining'] // 60} min "
           f"{result['remaining'] % 60} s. Values below are public; they are also in:\n  {result['file']}\n",
           file=sys.stderr)
