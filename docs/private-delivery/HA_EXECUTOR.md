@@ -3,6 +3,8 @@
 **Nur Code und Offline-Tests. Nichts ist installiert; ein Merge installiert nichts.**
 Live-Vorbereitung (U3b) und Pilotlauf (U3c) brauchen je eine eigene HA-/Unraid-Live-Freigabe.
 
+**Projekte:** `Delivery` (`custom_components/delivery`) und `spotify-flex` (`custom_components/spotify_flex`, ab App-Version 0.2.0). Jedes Projekt hat eigenen Ordner, eigene Zustandsdatei und eigene Sicherungen. Neue Projekte nur per geprüfter Code-Änderung in `core.TARGETS`.
+
 ## Zweck
 
 Der Ausführer bringt genau ein vom Eigentümer gepinntes, signaturgeprüftes Release in einen fest
