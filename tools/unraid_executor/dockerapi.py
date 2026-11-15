@@ -42,7 +42,7 @@ class _UnixConnection(http.client.HTTPConnection):
 class DockerApi:
     def __init__(self, socket_path: str, *, containers, image_repo: str,
                  connection_factory=None, timeout: float = 60.0, pull_timeout: float = 300.0,
-                 create_timeout: float = 600.0):
+                 create_timeout: float = 600.0, execs=None, exec_timeout: float = 1800.0):
         if (type(socket_path) is not str or not socket_path.startswith("/")
                 or not isinstance(containers, (set, frozenset, tuple, list))
                 or not containers or any(type(c) is not str or not _NAME.fullmatch(c) for c in containers)
@@ -55,6 +55,16 @@ class DockerApi:
         self._pull_timeout = pull_timeout
         self._create_timeout = create_timeout  # the first create from a freshly pulled image can be slow
         self._factory = connection_factory or (lambda timeout: _UnixConnection(self._socket, timeout))
+        # Fixed exec table {container: {key: argv}}; nothing else can ever be executed.
+        execs = execs or {}
+        if (type(execs) is not dict
+                or any(c not in self._containers or type(cmds) is not dict for c, cmds in execs.items())
+                or any(type(k) is not str or type(argv) is not tuple or not argv
+                       or any(type(a) is not str for a in argv)
+                       for cmds in execs.values() for k, argv in cmds.items())):
+            raise ExecutorError("docker_config_invalid")
+        self._execs = {c: dict(cmds) for c, cmds in execs.items()}
+        self._exec_timeout = exec_timeout
 
     # ---- helpers -------------------------------------------------------------
     def _name(self, name) -> str:
@@ -188,3 +198,67 @@ class DockerApi:
             "DELETE", "/containers/%s?force=false&v=false" % self._name(name))
         if status not in (204, 404):
             raise ExecutorError("container_remove_failed")
+
+    # ---- exec (fixed table only) ---------------------------------------------
+    def _exec_run(self, name, key, sink, limit: int) -> int:
+        """Run one fixed command, write stdout to sink (capped), drop stderr, require exit code 0."""
+        argv = self._execs.get(self._name(name), {}).get(key)
+        if argv is None:
+            raise ExecutorError("docker_target_not_allowed")
+        status, payload = self._request("POST", "/containers/%s/exec" % name, {
+            "AttachStdin": False, "AttachStdout": True, "AttachStderr": True, "Tty": False,
+            "Cmd": list(argv)})
+        exec_id = self._json(status, payload, ok=(201,)).get("Id")
+        if type(exec_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", exec_id):
+            raise ExecutorError("docker_error")
+        conn = self._factory(self._exec_timeout)
+        written = errors = 0
+        try:
+            conn.request("POST", "/exec/%s/start" % exec_id, body=json.dumps({"Detach": False, "Tty": False}),
+                         headers={"Host": "docker", "Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise ExecutorError("exec_failed")
+            buffer = b""
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+                while len(buffer) >= 8:
+                    stream, size = buffer[0], int.from_bytes(buffer[4:8], "big")
+                    if stream not in (1, 2) or buffer[1:4] != b"\0\0\0":
+                        raise ExecutorError("exec_stream_invalid")
+                    if len(buffer) < 8 + size:
+                        break
+                    frame, buffer = buffer[8:8 + size], buffer[8 + size:]
+                    if stream == 1:
+                        written += len(frame)
+                        if written > limit:
+                            raise ExecutorError("exec_output_too_large")
+                        sink(frame)
+                    else:
+                        errors += len(frame)
+                        if errors > MAX_JSON:
+                            raise ExecutorError("exec_output_too_large")
+            if buffer:
+                raise ExecutorError("exec_stream_invalid")
+        except ExecutorError:
+            raise
+        except (OSError, http.client.HTTPException, ValueError):
+            raise ExecutorError("docker_unavailable") from None
+        finally:
+            conn.close()
+        status, payload = self._request("GET", "/exec/%s/json" % exec_id)
+        info = self._json(status, payload)
+        if info.get("Running") is not False or info.get("ExitCode") != 0:
+            raise ExecutorError("exec_failed")
+        return written
+
+    def exec_output(self, name: str, key: str, limit: int) -> bytes:
+        parts = []
+        self._exec_run(name, key, parts.append, limit)
+        return b"".join(parts)
+
+    def exec_to_file(self, name: str, key: str, handle, limit: int) -> int:
+        return self._exec_run(name, key, handle.write, limit)

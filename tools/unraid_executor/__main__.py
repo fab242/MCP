@@ -14,7 +14,7 @@ import json
 import os
 import sys
 
-from . import core
+from . import compose, core
 from .bridge import BridgeClient, read_token
 from .dockerapi import DockerApi
 from .errors import ExecutorError
@@ -52,9 +52,13 @@ def run(action: str, values: dict, ctx: core.Context, *, env=os.environ, client_
     if project not in core.TARGETS:
         raise ExecutorError("invalid_pin")
     target = core.TARGETS[project]
+    socket_path = env.get("EXECUTOR_DOCKER_SOCKET", "/var/run/docker.sock")
     if ctx.docker is None:
-        ctx.docker = DockerApi(env.get("EXECUTOR_DOCKER_SOCKET", "/var/run/docker.sock"),
-                               containers=target.names, image_repo=target.image)
+        execs = compose.exec_table(target) if target.deploy == "compose" else None
+        ctx.docker = DockerApi(socket_path, containers=target.names, image_repo=target.image, execs=execs)
+    if target.deploy == "compose" and ctx.compose is None:
+        ctx.compose = compose.subprocess_runner(
+            env.get("EXECUTOR_COMPOSE_BIN", "/usr/local/bin/docker-compose"), socket_path)
     if action == "rollback":
         return dict(core.rollback(ctx, project), restart_required=False)
     pin = core.Pin(project, values["version"], values["source_commit"], values["digest"])
