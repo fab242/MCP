@@ -182,3 +182,12 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - **Abweichung vom Entwurf:** Daten werden nicht automatisch zurückgespielt (Sicherung mit SHA-256 ja, Wiederherstellung manuell), damit das Werkzeug nie Datenordner löscht.
 - Ein Merge installiert nichts; Bridge-Erreichbarkeit, Token-Eintrag, Image-Bau und Pfade klärt U4b.
 
+## U7j-4 – Pilot Compose-Ausführer haushaltsplan-dashboard (15.11.2026)
+**Entscheidung/Ergebnis:** Der Unraid-Ausführer deployt Compose-Dienste über die Ablaufart `compose` (Compose-Datei als Quelle der Wahrheit, genau eine `image:`-Zeile, Digest per signiertem Pin). Der Live-Pilot mit Wartungsrelease v1.4.22 bestand: `install`, `rollback` (Compose-Datei bytegleich), `install`; Schema blieb 12, damit der automatische Rückweg möglich war.
+
+- Der Ausführer hat keinen Registry-Zugang; der Eigentümer zieht den Digest vor jedem Lauf (Classic-PAT `read:packages`, 90 Tage). Ein eigener Pull-Zugang des Ausführers bleibt eine spätere, getrennte Entscheidung.
+- Rollback von Daten bleibt manuell (Sicherungen mit SHA-256 liegen im Zustandsordner): bei geändertem Schema meldet der Ausführer `install_failed_schema_migrated`/`_unknown` und überlässt dem Eigentümer die Entscheidung.
+- Client-Berechtigungen nach Mindestrecht: Projekt nur beim Planer-Client und beim Ausführer-Client, nicht bei der HA-App.
+- Lehren: Fetch für das private Repo braucht im Checkout den Deploy-Key (nicht nur der Push); Artefakt-Download im Browser mit Standard-`fetch` ohne `credentials:'include'`; Zip-Anhänge der Actions-Artefakte haben Data Descriptors (Central Directory lesen).
+
+**Status:** umgesetzt und live belegt; keine Datenschutz-relevanten Inhalte in der Dokumentation.
