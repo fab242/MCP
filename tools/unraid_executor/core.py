@@ -57,6 +57,14 @@ class Target:
     image: str          # GHCR repository without tag or digest
     container: str      # live container name
     template: str       # file name below the template folder (informational; path is mounted)
+    deploy: str = "container"       # "container": clone via the API; "compose": see compose.py
+    compose_dir: str = ""           # compose: project folder, mounted at the identical path
+    compose_files: tuple = ()       # compose: allowed file names, the first is the one edited
+    service: str = ""               # compose: service name
+    db_container: str = ""          # compose: PostgreSQL container for dump and schema query
+    db_name: str = ""               # compose: the one database of this service
+    backup_dirs: tuple = ()         # compose: folders below compose_dir that are archived
+    health_port: int = 0            # compose: port of /api/health inside the container
 
     @property
     def previous(self) -> str:
@@ -72,6 +80,8 @@ class Target:
 
     @property
     def names(self) -> frozenset:
+        if self.deploy == "compose":
+            return frozenset((self.container, self.db_container))
         return frozenset((self.container, self.previous, self.staged, self.replaced))
 
 
@@ -80,6 +90,13 @@ TARGETS = {
     "flex-lyrics-aligner": Target(
         "flex-lyrics-aligner", "fab242/flex-lyrics-aligner", "unraid_container",
         "ghcr.io/fab242/flex-lyrics-aligner", "flex-lyrics-aligner", "my-flex-lyrics-aligner.xml"),
+    "haushaltsplan-dashboard": Target(
+        "haushaltsplan-dashboard", "fab242/haushaltsplan-dashboard", "unraid_container",
+        "ghcr.io/fab242/haushaltsplan-dashboard", "haushaltsplan-dashboard", "",
+        deploy="compose", compose_dir="/mnt/user/appdata/haushaltsplan-dashboard",
+        compose_files=("docker-compose.yml", "docker-compose.icon.yml"), service="haushaltsplan-dashboard",
+        db_container="postgresql16", db_name="haushaltsplan", backup_dirs=("data", "config", "secrets"),
+        health_port=7777),
 }
 
 
@@ -119,6 +136,7 @@ class Context:
     monotonic: object = time.monotonic
     health_timeout: float = HEALTH_TIMEOUT
     health_poll: float = HEALTH_POLL
+    compose: object = None      # compose targets: callable(args) -> exit code (compose.subprocess_runner)
 
 
 # ---- candidate -----------------------------------------------------------------
@@ -558,6 +576,9 @@ def _old_image(ctx: Context, old: dict) -> dict:
 def check(ctx: Context, pin: Pin) -> dict:
     """Read-only: compare the live container with the pinned image. Writes nothing."""
     target = pin.target
+    if target.deploy == "compose":
+        from . import compose
+        return compose.check(ctx, pin)
     try:
         state = _read_state(_paths(ctx, target, create=False)["state_file"])
     except ExecutorError as exc:
@@ -583,6 +604,9 @@ def _drop_template_fields(state: dict) -> dict:
 
 def install(ctx: Context, pin: Pin) -> dict:
     target = pin.target
+    if target.deploy == "compose":
+        from . import compose
+        return compose.install(ctx, pin)
     docker = ctx.docker
     paths = _paths(ctx, target, create=True)
     with _locked(paths["lock"]):
@@ -734,6 +758,9 @@ def rollback(ctx: Context, project_id: str) -> dict:
     if type(project_id) is not str or project_id not in TARGETS:
         raise ExecutorError("invalid_pin")
     target = TARGETS[project_id]
+    if target.deploy == "compose":
+        from . import compose
+        return compose.rollback(ctx, target)
     docker = ctx.docker
     try:
         paths = _paths(ctx, target, create=False)

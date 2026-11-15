@@ -153,3 +153,93 @@ Zustandsordner blieben unverändert.
 
 Beobachtung zum Betrieb: Das Herunterladen von ~3,8 GB dauert mehrere Minuten, das Terminal bleibt bis zur
 einzigen JSON-Ausgabezeile still. Das Fortschrittsprotokoll des Pulls blieb unter der Grenze von 64 MB.
+
+## Compose-Dienste (U7j-3, Ablaufart `compose`)
+
+**Nur Code und Offline-Tests. Nichts installiert.** Erstes Ziel: `haushaltsplan-dashboard`
+(Compose-Projekt unter `/mnt/user/appdata/haushaltsplan-dashboard`, Datenbank `haushaltsplan` im
+Container `postgresql16`). Der Release-Vertrag bleibt unverändert (`target: unraid_container`); die
+Ablaufart steht nur im Ausführer (`Target.deploy = "compose"`).
+
+Warum ein eigener Ablauf: Bei einem Compose-Dienst ist die Compose-Datei die Quelle der Wahrheit
+(Projektnetz, Compose-Labels samt `config-hash`, relative Bind-Pfade, Geheimnis-Dateien). Ein Klon
+über die API würde Compose aus dem Tritt bringen. Deshalb ändert der Ausführer genau eine Zeile und
+lässt das gepinnte Compose-Programm neu erzeugen.
+
+| Pfad | Inhalt |
+|---|---|
+| `tools/unraid_executor/compose.py` | Datei prüfen/tauschen, Labels, Compose-Aufruf, Sicherung, Gesundheit, Rückweg |
+| `tools/unraid_executor/dockerapi.py` | zusätzlich `exec_output`/`exec_to_file`: nur Befehle aus der festen Tabelle |
+| `deploy/unraid-executor/Dockerfile` | zusätzlich das Compose-Programm v5.1.2 per `ADD --checksum` (Prüfsumme aus `checksums.txt` des Releases) |
+
+### Ablauf `install`
+Vor der Ausfallzeit (jeder Fehler bricht ohne Änderung ab):
+- Pin = signierter Bridge-Kandidat (wie oben, inkl. Mindestversion von Unraid).
+- Container läuft und ist `healthy`; Labels `com.docker.compose.project`, `…service`,
+  `…project.working_dir` stimmen; `…config_files` enthält nur erlaubte Dateien des Ordners, die erste
+  ist `docker-compose.yml`. Diese Dateien werden in derselben Reihenfolge an Compose übergeben.
+- `docker-compose.yml`: reguläre Datei (kein Symlink), ≤ 64 KiB, **genau eine** `image:`-Zeile mit
+  `ghcr.io/fab242/haushaltsplan-dashboard@sha256:…`, kein `build:`; der Wert entspricht dem laufenden
+  Image (`compose_drift` sonst).
+- Neues Image liegt lokal (`image_not_local` sonst; privates Paket, der Eigentümer zieht vorher).
+- Gesundheit vorher (`/api/health` per Exec: `status ok`, `postgresql`) und Schema-Nummer (Abfrage in
+  der Datenbank per Exec).
+- Sicherung: `pg_dump -Fc` der einen Datenbank (Datei beginnt mit `PGDMP`, ≥ 1 KiB, ≤ 1 GiB, SHA-256),
+  tar von `data`, `config`, `secrets` (Grenzen wie oben, SHA-256), Kopie der Compose-Datei. Ablage
+  unter `/state/backup/haushaltsplan-dashboard/`, es bleiben die letzten drei. Die Sicherung läuft bei
+  laufendem Dienst (die Datenbank-Sicherung ist in sich konsistent).
+- `docker-compose … config -q` mit der geänderten Datei an Stelle der Hauptdatei (Probedatei im
+  Zustandsordner, danach gelöscht).
+
+Ausfallzeit:
+- `pending` setzen, Zeile atomar ersetzen (Eigentümer und Rechte bleiben, zurückgelesen),
+  `up -d --no-build --pull never --no-deps <Dienst>`.
+- Bis 300 s: Docker `healthy`, laufendes Image = Pin, `/api/health` `status ok`, Version = Pin,
+  `storage postgresql`, Schema ≥ vorher → `INSTALLED`.
+- Fehler bei **unverändertem** Schema: alte Datei zurück, `up -d`, warten → `install_failed_rolled_back`
+  (scheitert auch das: `install_failed_rollback_failed`, `pending` bleibt).
+- Fehler bei **gestiegenem** Schema (oder Schema nicht lesbar): **kein** automatischer Rückweg
+  (`install_failed_schema_migrated` / `install_failed_schema_unknown`), `pending` bleibt, der Eigentümer
+  entscheidet.
+
+### `check` und `rollback`
+- `check` schreibt nichts, übt aber die Lesewege aus (Exec auf `/api/health`, Schema-Abfrage) und meldet
+  `IDENTICAL`/`DIFFERENT`, Version, Schema und ob das Pin-Image lokal liegt. Vor dem ersten `install`
+  deshalb immer `check`.
+- `rollback` nimmt die Compose-Datei vor dem letzten `install` (Prüfsumme der Kopie muss stimmen) – nur,
+  wenn die aktuelle Datei noch genau die vom Ausführer geschriebene (oder die alte) ist
+  (`compose_changed_externally` sonst), das alte Image lokal liegt und das Schema nicht höher ist als vor
+  dem `install` (`rollback_requires_db_restore` sonst). Danach `up -d` und dieselbe Gesundheitsprüfung
+  mit der alten Version.
+
+### Datenbank wiederherstellen (manuell, nur auf Anweisung des Eigentümers)
+Dienst stoppen, `sha256sum -c db-<Zeit>.dump.sha256`, dann
+`docker exec -i postgresql16 sh -c 'pg_restore -U "$POSTGRES_USER" -d haushaltsplan --clean --if-exists' < db-<Zeit>.dump`,
+danach `rollback`. Der Ausführer spielt nie selbst zurück.
+
+### Grenzen
+- Exec nur für drei feste Paare: Dashboard `wget -qO- http://127.0.0.1:7777/api/health`,
+  `postgresql16` `pg_dump` und `psql`-Abfrage von `haushaltsplan_state.schema_version`. Ausgaben sind
+  gedeckelt; ausgewertet werden nur `status`, `version`, `storage` und die Schema-Nummer. Der Rollenname
+  bleibt im Container (`$POSTGRES_USER`).
+- Compose läuft mit fester Argumentliste, ohne Shell, Umgebung nur `DOCKER_HOST`, `PATH`, `HOME`;
+  Ausgabe verworfen.
+- Der Compose-Ordner wird beschreibbar unter **demselben Pfad** eingebunden (Compose löst relative Pfade
+  wie der Host auf); er enthält `secrets`. Images werden nie gelöscht (der Rückweg braucht das alte).
+- `ADD --checksum` braucht BuildKit (Standard bei aktuellem Docker); ohne passende Prüfsumme scheitert
+  der Bau.
+
+### Start (Vorschau U7j-4)
+```
+docker pull ghcr.io/fab242/haushaltsplan-dashboard@sha256:<64 Hex>   # Eigentümer, privates Paket
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /mnt/user/appdata/haushaltsplan-dashboard:/mnt/user/appdata/haushaltsplan-dashboard \
+  -v /mnt/user/appdata/mcp-unraid-executor:/state \
+  -v /etc/unraid-version:/target/unraid-version:ro \
+  -v <Token-Datei>:/run/secrets/bridge_token:ro \
+  --network container:mcp-release-bridge -e EXECUTOR_BRIDGE_URL=http://127.0.0.1:<Port> \
+  <Executor-Image> check --project haushaltsplan-dashboard --version X.Y.Z \
+  --source-commit <40 Hex> --digest sha256:<64 Hex>
+```
+Bridge-Policy, Token und Planer-Eintrag legt U7j-4 fest.

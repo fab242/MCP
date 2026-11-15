@@ -1173,9 +1173,14 @@ class DockerfileTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^FROM python:3\.12-slim-bookworm@sha256:[0-9a-f]{64}$")
         self.assertIn("COPY tools/unraid_executor /app/tools/unraid_executor", text)
         self.assertIn('ENTRYPOINT ["python", "-m", "tools.unraid_executor"]', text)
-        for forbidden in ("pip ", "apt", "curl", "wget", "EXPOSE", "USER root", "ADD "):
+        for forbidden in ("pip ", "apt", "curl", "wget", "EXPOSE", "USER root", "RUN "):
             self.assertNotIn(forbidden, text)
         self.assertEqual(len([ln for ln in lines if ln.startswith("COPY")]), 1)
+        adds = [ln for ln in lines if ln.startswith("ADD")]
+        self.assertEqual(adds, ["ADD --checksum=sha256:c372e512a36e67716b0b3a1264ccdc461dec7a7beff601b81f7c5fb008e3511e"
+                                " --chmod=0755 \\"])
+        self.assertIn("https://github.com/docker/compose/releases/download/v5.1.2/docker-compose-linux-x86_64"
+                      " /usr/local/bin/docker-compose", text)
 
     def test_no_third_party_imports(self):
         root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "unraid_executor")
