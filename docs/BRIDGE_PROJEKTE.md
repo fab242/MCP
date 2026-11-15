@@ -11,7 +11,7 @@ Stand: 14.11.2026. Die vier Ebenen je Projekt: **A** GitHub-App-Zugriff, **B** R
 | spotify-flex | ha_integration | 1 | ja | ja (v1.0.2 signiert, 14.11.2026) | ja (Policy, Planer, Weiterleiter, 14.11.2026) | ja (HA-App 0.2.0; `check` = IDENTICAL) | angebunden; Pilot Welle 1. `v1.0.2` per HA-App installiert (14.11.2026), Rollback-Rundlauf und HA-Neustart offen |
 | ha-spotify-flex-app | ha_app | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Zielart noch zu prüfen |
 | spotify-flex-flow-card | ha_frontend | zurückgestellt | ja | nein | nein | nein | nicht in Welle 1; Deploy-Workflow ist manuell und live |
-| haushaltsplan-dashboard | unraid_container | 2 | ja | nein | nein | nein | Build und Veröffentlichung zuerst klären (kein GHCR) |
+| haushaltsplan-dashboard | unraid_container | 2 | ja | ja (v1.4.22 signiert, 15.11.2026) | ja (Policy, Planer, Ausführer-Client, 15.11.2026) | ja (Compose-Ausführer `check` = IDENTICAL) | angebunden; Pilot Welle 2a. `v1.4.22` per Ausführer installiert, Rollback-Rundlauf bestanden (15.11.2026) |
 | SDUI | unklar | 2 | ja | nein | nein | nein | Betriebsort und Artefaktform klären |
 | HA-Automatisierung | keiner | nicht anbinden | ja | nein | nein | nein | kein Release-Artefakt |
 | HomeAssistant | keiner | nicht anbinden | ja | nein | nein | nein | Umfang undokumentiert |
