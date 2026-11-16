@@ -128,3 +128,101 @@ Prüfung und explizite Rücknahme. Die vorhandene CI findet das neue Testmodul.
 - Echte Sicherung und Rücknahme von App, Daten und lokalen Quellen erproben;
   Quellbereitstellung allein beweist keinen aktualisierten Container.
 - Separat freigegebenen Pilot erst nach Review, Tests und konkretem Rücknahmeplan.
+
+## Supervisor-Transport und dauerhaftes Auftragsjournal
+
+Der nächste Codeumfang ergänzt `supervisor.py` mit `SupervisorClient`,
+`SupervisorJournal` und `JournaledSupervisor`. Der bisherige Simulationsausführer
+bleibt als eigenständiger Offline-Einstieg erhalten. Diese neue Schicht ist über
+die Python-API benutzbar; sie ist noch kein vollständiger Live-Updateausführer.
+
+Der Client verbindet sich ausschließlich mit `http://supervisor:80`, verwendet
+Bearer-Authentifizierung, begrenzte Antworten und bereinigte Fehlermeldungen.
+Er folgt keinen Redirects, verwendet keinen Proxy und wiederholt keine Anfrage.
+`app_info()` gibt nur ausgewählte Zustandsfelder zurück; App-Optionen können
+Passwörter enthalten und werden verworfen. Der Aufrufer stellt den Token zur
+Laufzeit bereit. Tokens gehören weder in Auftragsdaten noch ins Journal.
+
+`JournaledSupervisor.start(action, pin, backup_id=..., approved=True)` startet
+`backup`, `update` oder `restore`. Ohne ausdrückliches `approved=True` wird keine
+Anfrage gesendet. `resume()` fragt einen bekannten Job ab, `status()` liest nur
+das lokale Journal. Jeder private Journalordner enthält eine einzelne Operation.
+Ein erneuter Aufruf mit anderen Parametern wird abgewiesen. Die Auswahl und
+Aufbewahrung mehrerer Operationsverzeichnisse liegt beim späteren Coordinator.
+Ein API-Boolean ersetzt weiterhin keine authentifizierte Benutzerfreigabe.
+
+Vor einem POST wird `INTENT` dauerhaft gespeichert. Nach Erhalt einer gültigen
+Jobkennung folgt `PENDING`. Ein Antwortverlust, eine ungültige Antwort oder ein
+Neustart mit gespeichertem `INTENT` ohne Jobkennung ergibt `UNKNOWN`. Das gilt
+auch dann, wenn der Absturz möglicherweise vor dem POST passiert ist. Der
+Vorgang wird nie automatisch erneut abgesendet. Bekannte Jobs werden nach einem
+Neustart wieder gelesen. Fehlende Jobs (einschließlich HTTP 404), ungültige
+Jobdaten und Lesefehler bleiben ungeklärt. Ein später wieder erreichbarer Job
+kann erneut abgefragt werden. Alle Unterjobs müssen abgeschlossen sein; Fehler
+in Unterjobs verhindern einen Erfolg. Terminale Ergebnisse heißen ausdrücklich
+`JOB_SUCCEEDED` oder `JOB_FAILED`, nicht `INSTALLED` oder `ROLLED_BACK`.
+
+Vor einem Update müssen lokale App, lokaler Build, ausgeschaltete automatische
+Updates und angebotene Zielversion passen. Eine explizite Sicherungskennung
+ist für Update und Restore Pflicht. Ihre Metadaten müssen die Ziel-App mit der
+passenden bisherigen beziehungsweise wiederherzustellenden Version enthalten.
+Backup und Restore beschränken den Request auf `local_sdui_ha`, leere Ordnerliste
+und `homeassistant: false`. Backup-Metadaten beweisen noch keine Wiederherstellbarkeit.
+Die Auflösung einer neuen Sicherungskennung aus Job und Backup-Inventar sowie
+Bindung an den gesamten Updatevorgang sind Aufgaben des späteren Coordinators.
+
+### Rechte und verbleibender Integrationsplan
+
+Die offizielle Dokumentation sieht für diesen eigenen Ausführer
+`hassio_api: true` und `hassio_role: manager` vor. Manager darf viele weitere
+Systembereiche verwalten. Eine feste Zielprüfung in diesem Client verkleinert
+nicht die Berechtigungen des Tokens. Eine spätere Paketkonfiguration soll
+`homeassistant_api: false` verwenden und zusätzliche Host-/Docker-Rechte vermeiden.
+Für die Quellbereitstellung wäre ein schreibbarer `local_apps`-Mount erforderlich,
+der ebenfalls breiter als das SDUI-Unterverzeichnis ist. Solche Rechte und Mounts
+werden mit diesem Codeumfang nicht eingerichtet.
+
+Der geplante Gesamtprozess lautet:
+
+1. Installierte Supervisor-Version und tatsächlich unterstützte API prüfen.
+2. Verifizierten Kandidaten, Quellcommit, Paketdigest, unabhängige Policy und
+   konkrete Freigabe an eine dauerhafte Transaktion binden.
+3. Vorherige Quellen separat mit Digest sichern, passende App-Sicherung erzeugen
+   und ihren Inhalt kontrollieren. Den alten Container-/Datenstand für eine echte
+   Rücknahme belegen. Die Herkunft von 1.0.13 bleibt historisch ungeklärt.
+4. Geprüfte Quellen innerhalb des festen lokalen App-Verzeichnisses bereitstellen.
+   Der Verzeichnistausch braucht ein eigenes wiederaufnehmbares Journal. Danach
+   Store neu laden und angebotene Version kontrollieren. Store-Reload betrifft
+   auch andere Repository-Metadaten und ist eine spätere Liveaktion.
+5. Update aufrufen, Jobkennung sichern und Job sowie Unterjobs verfolgen.
+6. Nach Jobabschluss Appzustand, Version, funktionalen Healthcheck und Herkunft
+   des tatsächlich gestarteten Codes prüfen. Die Info-API liefert keinen
+   verlässlichen ZIP-Digest des laufenden Containers. Dafür ist ein separat
+   geprüfter Build-/Laufzeitnachweis erforderlich.
+7. Rücknahme gesondert freigeben, alte lokale Quellen wiederherstellen und die
+   passende App-Sicherung zurückspielen. Beide Teilvorgänge müssen unabhängig
+   protokolliert und abschließend geprüft werden. Bei ungeklärtem Auftrag stoppen.
+
+Die Update-API aktualisiert auf die angebotene Version und ignoriert eine Version
+im URL-Pfad. Die vorgelagerte Versionsprüfung allein verhindert keine konkurrierende
+Quelländerung durch andere Werkzeuge. Vor Livebetrieb sind daher alleinige
+Zuständigkeit für das Zielverzeichnis und zusätzliche Nachprüfungen zu belegen.
+Die Dokumentation garantiert weder frei wählbare Idempotenzschlüssel noch eine
+über Supervisor-Neustarts erhaltene Jobhistorie. Daher gibt es keine automatische
+Wiederholung eines ungeklärten Schreibaufrufs und keine manuelle Journal-Löschung
+als vorgesehenen Recovery-Weg.
+
+Die Tests verwenden einen In-Memory-HTTP-Doppelgänger an der HTTPConnection-Grenze
+und sperren Socket-Verbindungen. Sie prüfen Anfragepfade/-körper, Datenbegrenzung,
+Redirect-Ablehnung, Antwortverlust, Journalfehler, neue Clientinstanzen,
+Unterjobfehler, Freigaben und parallele Zugriffe. Ein echter HTTP-Server oder
+installierter Supervisor wurde damit noch nicht geprüft.
+
+Offizielle Referenzen, für den Plan am 16.11.2026 gelesen:
+
+- [Supervisor-Authentifizierung und Rollen](https://contributors.home-assistant.io/apps/supervisor-api/)
+- [App-Informationen](https://contributors.home-assistant.io/apps/supervisor-api/apps/)
+- [Store und Updates](https://contributors.home-assistant.io/apps/supervisor-api/store/)
+- [Backups und Teilwiederherstellung](https://contributors.home-assistant.io/apps/supervisor-api/backups/)
+- [Supervisor-Jobs](https://contributors.home-assistant.io/apps/supervisor-api/supervisor/#jobs)
+- [App-Konfiguration und Mounts](https://contributors.home-assistant.io/apps/reference/configuration/)
