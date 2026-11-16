@@ -12,7 +12,7 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 import zipfile
 
-from tools.ha_app_executor.core import Executor, ExecutorError, Pin, Policy, digest, normalized_config_digest, verify_archive
+from tools.ha_app_executor.core import Executor, ExecutorError, Pin, Policy, digest, normalized_config_digest, verify_archive, strict_json
 from tools.ha_app_executor.state import StateStore
 from tools.ha_app_executor.simulator import SimulatedSupervisor
 from tools.ha_app_executor.__main__ import main
@@ -85,6 +85,41 @@ class AppExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutorError, "approval_required"):
             self.executor.install(self.candidate, self.archive, self.pin)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_repeated_rollback_rejects_drift_without_replaying_restore(self):
+        self.install()
+        operation = self.store.read()["operation_id"]
+        self.executor.rollback(operation, approved=True)
+        previous = self.supervisor.info()
+        journal = (self.root / "state.json").read_bytes()
+        calls = list(self.supervisor.calls)
+        for key, value in (("healthy", False), ("version", "9.9.9"),
+                           ("digest", "sha256:" + "f" * 64)):
+            with self.subTest(field=key):
+                self.supervisor.current = dict(previous, **{key: value})
+                with self.assertRaisesRegex(ExecutorError, "rolled_back_state_drift"):
+                    self.executor.rollback(operation, approved=True)
+                self.assertEqual(self.supervisor.calls, calls)
+                self.assertEqual((self.root / "state.json").read_bytes(), journal)
+        self.supervisor.current = previous
+        self.assertEqual(self.executor.rollback(operation, approved=True)["result"], "ALREADY_ROLLED_BACK")
+
+    def test_json_rejects_nonfinite_numbers_including_overflow(self):
+        for number in (b'1e999', b'-1e999', b'NaN', b'Infinity', b'-Infinity'):
+            for document in (number, b'{"nested":[' + number + b']}'):
+                with self.subTest(document=document), self.assertRaisesRegex(ExecutorError, "document_invalid"):
+                    strict_json(document)
+        self.assertEqual(strict_json(b'{"values":[1.25,-2.5e2,1e308,0,1]}'),
+                         {"values": [1.25, -250.0, 1e308, 0, 1]})
+
+    def test_package_rejects_numeric_overflow_before_policy_comparison(self):
+        with zipfile.ZipFile(io.BytesIO(self.archive)) as archive:
+            config = json.loads(archive.read("config.yaml"))
+        config["options"] = {"number": "OVERFLOW"}
+        content = json.dumps(config).encode().replace(b'"OVERFLOW"', b'1e999')
+        _, data, pin, policy = package({"config.yaml": content})
+        with self.assertRaisesRegex(ExecutorError, "document_invalid"):
+            verify_archive(data, pin, policy)
 
     def test_response_loss_after_each_effect_is_reconciled(self):
         for step in ("backup", "stage", "update", "verify"):

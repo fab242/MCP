@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import re
 import stat
 import zipfile
@@ -38,10 +39,21 @@ def _pairs(items):
     return result
 
 
+def _finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("non-finite number")
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError("non-finite constant")
+
+
 def strict_json(data: bytes):
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_pairs,
-                          parse_constant=lambda value: (_ for _ in ()).throw(ValueError()))
+                          parse_float=_finite_float, parse_constant=_reject_constant)
     except (ValueError, UnicodeError, RecursionError):
         raise ExecutorError("document_invalid") from None
 
@@ -275,6 +287,8 @@ class Executor:
                     or state["simulator_id"] != self.supervisor.identity):
                 raise ExecutorError("rollback_target_invalid")
             if state["phase"] == "ROLLED_BACK":
+                if self.supervisor.info() != state["previous"]:
+                    raise ExecutorError("rolled_back_state_drift")
                 return {"result": "ALREADY_ROLLED_BACK", "simulated": True}
             # Never race an unresolved update or other outstanding side effect.
             if state["step"] != "restore" and self.supervisor.lookup(

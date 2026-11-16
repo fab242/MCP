@@ -36,7 +36,8 @@ kein Paketcode ausgeführt und nichts entpackt.
 
 **Bewusste Paketgrenze:** `config.yaml` und `build.yaml` müssen striktes JSON
 enthalten (gültige YAML-Teilmenge). Doppelte Schlüssel und nicht endliche Zahlen
-werden abgewiesen. Bestehende YAML-Quelldateien sind deshalb nicht direkt als
+werden abgewiesen. Auch Zahlenüberläufe wie `1e999` werden nach der Umwandlung
+auf Endlichkeit geprüft und abgewiesen. Bestehende YAML-Quelldateien sind nicht direkt als
 Paket verwendbar. Eine spätere Paketierung muss geprüfte Konfiguration in dieses
 Format überführen; der Prototyp führt keine automatische Konvertierung aus.
 
@@ -73,6 +74,10 @@ Rücknahme verlangt ausdrücklich `approved=True`, passende Operationskennung un
 bestätigte Sicherung. Ein ungeklärter laufender Auftrag blockiert sie. Der
 Simulator stellt den vorherigen App- und Quellzustand wieder her; der Executor
 prüft den vorherigen Appzustand. Es gibt keine automatische Rücknahme.
+Auch eine wiederholte Rücknahme prüft den aktuellen Appzustand erneut gegen
+den gesicherten vorherigen Zustand. Abweichungen in Version, Digest oder
+Gesundheit führen zu `rolled_back_state_drift`, ohne einen neuen Restore-Auftrag
+zu senden oder das Journal zu verändern.
 
 Das Journal liegt in einem bereits vorhandenen, eigenen absoluten Verzeichnis
 mit Modus 0700, ohne Symlink-Komponenten. Es enthält keine Zugangsdaten.
