@@ -151,6 +151,27 @@ Ein erneuter Aufruf mit anderen Parametern wird abgewiesen. Die Auswahl und
 Aufbewahrung mehrerer Operationsverzeichnisse liegt beim späteren Coordinator.
 Ein API-Boolean ersetzt weiterhin keine authentifizierte Benutzerfreigabe.
 
+Alle Operationen derselben Ausführerinstanz verwenden zusätzlich den festen
+privaten Zustandspfad `/data/sdui-ha-target`. Der Betreiber muss dieses Verzeichnis
+vor der späteren Nutzung mit Modus 0700 anlegen. Es enthält eine gemeinsame
+Dateisperre und die dauerhafte Bindung von Ziel, Operationskennung und absolutem
+Journalpfad. Der Pfad ist kein frei wählbarer API-Parameter. Die Sperrreihenfolge
+ist immer Ziel vor Einzeljournal. Alle Prozesse der Instanz müssen denselben
+persistenten `/data`-Datenträger verwenden. Mehrere getrennte Installationen oder
+externe Supervisor-Werkzeuge sind dadurch nicht gegenseitig gesperrt.
+
+Vor dem ersten Journalschreiben wird die Zielbindung dauerhaft gespeichert.
+`PENDING`, `INTENT` und `UNKNOWN` sperren weitere Journalverzeichnisse. Erst nach
+gespeichertem `JOB_SUCCEEDED` oder `JOB_FAILED` wird die Bindung freigegeben.
+Ein Abbruch bei dieser Freigabe ist durch erneutes `resume()` des zugehörigen
+Journals behebbar. Fehlt nach einem Abbruch das zugehörige Journal, bleibt das
+Ziel gesperrt. Alte nicht abgeschlossene Journale ohne Zielbindung werden mit
+`target_binding_missing` zurückgewiesen. Für solche Fälle ist eine ausdrücklich
+geprüfte Recovery erforderlich; dieser Umfang bietet keinen automatischen Reset.
+Vor einer Migration bestehender Journale muss der Betreiber alle offenen
+Operationen erfassen und klären.
+
+
 Vor einem POST wird `INTENT` dauerhaft gespeichert. Nach Erhalt einer gültigen
 Jobkennung folgt `PENDING`. Ein Antwortverlust, eine ungültige Antwort oder ein
 Neustart mit gespeichertem `INTENT` ohne Jobkennung ergibt `UNKNOWN`. Das gilt

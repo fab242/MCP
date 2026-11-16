@@ -77,6 +77,11 @@ class SupervisorTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name).resolve()
+        gate = self.path / "target"
+        gate.mkdir(mode=0o700)
+        target_path = patch("tools.ha_app_executor.supervisor.TARGET_STATE_DIRECTORY", str(gate))
+        target_path.start()
+        self.addCleanup(target_path.stop)
         self.pin = Pin("1.0.14", "a" * 40, "sha256:" + "b" * 64)
         self.engine = self.new_engine()
 
@@ -180,6 +185,8 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(body["addons"], [SLUG])
         self.assertFalse(body["homeassistant"])
         self.assertEqual(body["folders"], [])
+        self.server.job["done"] = True
+        self.engine.resume()
         with tempfile.TemporaryDirectory() as folder:
             engine = JournaledSupervisor(SupervisorClient("t" * 32), SupervisorJournal(Path(folder).resolve()))
             old_pin = Pin("1.0.13", "c" * 40, "sha256:" + "d" * 64)
@@ -206,7 +213,7 @@ class SupervisorTests(unittest.TestCase):
 
     def test_status_is_local_and_read_only(self):
         self.assertEqual(self.engine.status(), {"result": "IDLE"})
-        self.assertEqual(list(self.path.iterdir()), [])
+        self.assertEqual([p.name for p in self.path.iterdir()], ["target"])
         self.assertEqual(self.server.requests, [])
 
     def test_parallel_access_rejected(self):
@@ -214,6 +221,71 @@ class SupervisorTests(unittest.TestCase):
             with self.assertRaisesRegex(ExecutorError, "operation_busy"):
                 self.update(self.new_engine())
         self.assertEqual(self.server.posts, [])
+
+    def other_engine(self):
+        folder = self.path / "other-operation"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        return JournaledSupervisor(SupervisorClient("t" * 32), SupervisorJournal(folder))
+
+    def test_distinct_journal_blocked_while_pending_and_unknown(self):
+        self.update()
+        other = self.other_engine()
+        for phase in ("PENDING", "UNKNOWN"):
+            if phase == "UNKNOWN":
+                self.server.response_status = 404
+                self.engine.resume()
+                self.server.response_status = 200
+            before = len(self.server.requests)
+            with self.subTest(phase=phase), self.assertRaisesRegex(ExecutorError, "target_operation_active"):
+                other.start("restore", Pin("1.0.13", "c" * 40, "sha256:" + "d" * 64),
+                            backup_id="backup123", approved=True)
+            self.assertEqual(len(self.server.requests), before)
+        self.assertEqual(len(self.server.posts), 1)
+
+    def test_response_loss_blocks_new_journal_after_client_restart(self):
+        self.server.failure = "timeout"
+        self.update()
+        self.server.failure = None
+        with self.assertRaisesRegex(ExecutorError, "target_operation_active"):
+            self.update(self.other_engine())
+        self.assertEqual(self.new_engine().resume()["result"], "UNKNOWN")
+        self.assertEqual(len(self.server.posts), 1)
+
+    def test_target_lock_blocks_different_journal(self):
+        other = self.other_engine()
+        with self.engine.target.lock():
+            with self.assertRaisesRegex(ExecutorError, "operation_busy"):
+                self.update(other)
+        self.assertEqual(self.server.requests, [])
+
+    def test_crash_between_binding_and_journal_blocks_all_new_operations(self):
+        with patch.object(self.engine.journal, "write", side_effect=OSError("disk failure")):
+            with self.assertRaises(OSError):
+                self.update()
+        for engine in (self.new_engine(), self.other_engine()):
+            with self.assertRaisesRegex(ExecutorError, "target_operation_active"):
+                self.update(engine)
+        self.assertEqual(self.server.posts, [])
+
+    def test_terminal_journal_recovers_interrupted_target_release(self):
+        self.update()
+        self.server.job["done"] = True
+        with patch.object(self.engine.target, "write", side_effect=OSError("release failure")):
+            with self.assertRaises(OSError):
+                self.engine.resume()
+        with self.assertRaisesRegex(ExecutorError, "target_operation_active"):
+            self.update(self.other_engine())
+        self.assertEqual(self.new_engine().resume()["result"], "JOB_SUCCEEDED")
+        self.assertEqual(self.update(self.other_engine())["result"], "PENDING")
+        self.assertEqual(len(self.server.posts), 2)
+
+    def test_legacy_unbound_journal_requires_recovery(self):
+        self.update()
+        with self.engine.target.lock():
+            self.engine.target.write({})
+        with self.assertRaisesRegex(ExecutorError, "target_binding_missing"):
+            self.new_engine().resume()
+        self.assertEqual(len(self.server.posts), 1)
 
     def test_corrupt_journal_rejected_without_network(self):
         (self.path / "state.json").write_text('{"schema":1}')

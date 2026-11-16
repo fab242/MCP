@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+from pathlib import Path
 import re
 import uuid
 
@@ -15,6 +16,8 @@ from .state import StateStore
 
 MAX_RESPONSE = 256 * 1024
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
+TARGET_STATE_DIRECTORY = "/data/sdui-ha-target"
+TERMINAL_PHASES = {"JOB_SUCCEEDED", "JOB_FAILED"}
 PHASES = {"INTENT", "UNKNOWN", "PENDING", "JOB_SUCCEEDED", "JOB_FAILED"}
 
 
@@ -119,6 +122,21 @@ class SupervisorJournal(StateStore):
             raise ExecutorError("state_invalid") from None
 
 
+class TargetState(StateStore):
+    """Shared by every operation in the single installed executor instance."""
+    @staticmethod
+    def validate(value):
+        if type(value) is dict and not value:
+            return
+        if (type(value) is not dict or set(value) != {"target", "operation_id", "journal"}
+                or value.get("target") != SLUG
+                or type(value.get("operation_id")) is not str
+                or not re.fullmatch(r"[0-9a-f]{32}", value["operation_id"])
+                or type(value.get("journal")) is not str
+                or not Path(value["journal"]).is_absolute()):
+            raise ExecutorError("target_state_invalid")
+
+
 def job_outcome(job, expected_id):
     """Require complete child jobs too. Malformed trees never indicate success."""
     if type(job) is not dict or job.get("uuid") != expected_id:
@@ -145,6 +163,9 @@ class JournaledSupervisor:
     def __init__(self, client, journal):
         self.client = client
         self.journal = journal
+        self.target = TargetState(TARGET_STATE_DIRECTORY)
+        if self.target.directory == self.journal.directory:
+            raise ExecutorError("target_directory_conflict")
 
     def status(self):
         state = self.journal.read()
@@ -165,8 +186,9 @@ class JournaledSupervisor:
             identifier(backup_id)
         elif backup_id is not None:
             raise ExecutorError("supervisor_backup_invalid")
-        with self.journal.lock():
+        with self.target.lock(), self.journal.lock():
             state = self.journal.read()
+            self._check_binding(state)
             if state:
                 if (state["action"] != action or state["pin"] != asdict(pin)
                         or state["backup_id"] != backup_id):
@@ -189,6 +211,7 @@ class JournaledSupervisor:
             state = {"schema": 1, "operation_id": uuid.uuid4().hex, "target": SLUG,
                      "action": action, "pin": asdict(pin), "backup_id": backup_id,
                      "phase": "INTENT", "job_id": None}
+            self.target.write(self._binding(state))
             self.journal.write(state)
             try:
                 response = self.client._submit(action, state["operation_id"], backup_id)
@@ -202,11 +225,25 @@ class JournaledSupervisor:
             return self._result(state)
 
     def resume(self):
-        with self.journal.lock():
+        with self.target.lock(), self.journal.lock():
             state = self.journal.read()
+            self._check_binding(state)
             if not state:
                 return {"result": "IDLE"}
             return self._reconcile(state)
+
+    def _binding(self, state):
+        return {"target": SLUG, "operation_id": state["operation_id"],
+                "journal": str(self.journal.directory)}
+
+    def _check_binding(self, state):
+        active = self.target.read()
+        if active:
+            if not state or active != self._binding(state):
+                raise ExecutorError("target_operation_active")
+        elif state and state["phase"] not in TERMINAL_PHASES:
+            # Old/unbound journals require explicit recovery; never silently adopt.
+            raise ExecutorError("target_binding_missing")
 
     def _reconcile(self, state):
         if state["job_id"] is None:
@@ -219,4 +256,6 @@ class JournaledSupervisor:
                 # 404 and lost jobs after Supervisor restart are not proof of absence.
                 state["phase"] = "UNKNOWN"
         self.journal.write(state)
+        if state["phase"] in TERMINAL_PHASES and self.target.read():
+            self.target.write({})
         return self._result(state)
