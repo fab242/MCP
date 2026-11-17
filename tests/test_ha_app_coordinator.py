@@ -239,6 +239,26 @@ class CoordinatorTests(unittest.TestCase):
         back = self.coordinator().rollback(result["operation_id"], approved=True)
         self.assertEqual(back["result"], "ROLLED_BACK")
         self.assertEqual(tree_digest(self.live), self.old_tree)
+        self.assertNotIn("restore", self.server.posts)     # no update sent: no partial restore
+
+    def test_update_pending_blocks_rollback_until_resolved(self):
+        coordinator = self.coordinator(max_polls=2)
+        original = self.server.handle
+        def update_stays_pending(method, path, body):
+            data = original(method, path, body)
+            if method == "POST" and path.endswith("/update"):
+                self.server.jobs[data["job_id"]]["done"] = False
+            return data
+        with patch.object(self.server, "handle", side_effect=update_stays_pending):
+            result = self.install(coordinator)
+        self.assertEqual(result["result"], "PENDING")
+        with self.assertRaisesRegex(ExecutorError, "update_unresolved"):
+            self.coordinator().rollback(result["operation_id"], approved=True)
+        self.server.finish()
+        back = self.coordinator().rollback(result["operation_id"], approved=True)
+        self.assertEqual(back["result"], "ROLLED_BACK")
+        self.assertEqual(self.server.posts.count("update"), 1)
+        self.assertEqual(self.server.posts.count("restore"), 1)
 
     def test_crash_after_each_transaction_write_resumes(self):
         for crash_at in range(1, 8):
@@ -259,7 +279,7 @@ class CoordinatorTests(unittest.TestCase):
                 self.assertEqual(self.server.posts.count("update"), 1)
                 self.assertEqual(self.server.version, "1.0.14")
 
-    def test_rollback_after_successful_update_is_unblocked(self):
+    def test_pending_backup_then_install_and_rollback(self):
         self.server.job_done = False
         result = self.install(self.coordinator(max_polls=0))
         self.assertEqual(result["result"], "PENDING")      # backup still running
@@ -285,6 +305,7 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaises(ExecutorError):
             self.coordinator().abandon(result["operation_id"])
         self.assertEqual(self.coordinator().abandon(result["operation_id"], approved=True)["result"], "ABANDONED")
+        self.assertEqual(self.coordinator().status(result["operation_id"])["result"], "ABANDONED")
         self.assertEqual(self.coordinator().status()["result"], "IDLE")
         self.assertEqual(tree_digest(self.live), self.old_tree)
         self.server.job_errors = False

@@ -269,13 +269,21 @@ class Coordinator:
 
     def _job_state(self, directory):
         """Empty (never submitted), terminal, or resolved read-only via resume()."""
+        from . import supervisor
         journal = SupervisorJournal(directory)
-        with journal.lock():
+        target = supervisor.TargetState(supervisor.TARGET_STATE_DIRECTORY)
+        with target.lock(), journal.lock():
             current = journal.read()
-        if not current:
-            return "EMPTY"
-        if current["phase"] in TERMINAL_PHASES:
-            return current["phase"]
+            bound = target.read()
+            names_it = bool(bound) and bound.get("journal") == str(journal.directory)
+            if not current:
+                if names_it:
+                    # Binding persisted, INTENT never persisted: the POST cannot have been sent.
+                    target.write({})
+                return "EMPTY"
+            if current["phase"] in TERMINAL_PHASES and not names_it:
+                return current["phase"]
+        # Unfinished job, or a finished one whose binding release was interrupted.
         return JournaledSupervisor(self.client, journal).resume()["result"]
 
     def _rollback_preconditions(self, state):
@@ -365,5 +373,6 @@ class Coordinator:
         journal = self._journal(operation_id)
         with journal.lock():
             state = journal.read()
-        return {"result": state["rollback"] or state["phase"], "operation_id": operation_id,
+        result = "ABANDONED" if state["stopped"] == "abandoned" else (state["rollback"] or state["phase"])
+        return {"result": result, "operation_id": operation_id,
                 "stopped": state["stopped"], "active": active.get("operation_id") == operation_id}
