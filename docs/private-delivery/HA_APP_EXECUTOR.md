@@ -247,3 +247,87 @@ Offizielle Referenzen, für den Plan am 16.11.2026 gelesen:
 - [Backups und Teilwiederherstellung](https://contributors.home-assistant.io/apps/supervisor-api/backups/)
 - [Supervisor-Jobs](https://contributors.home-assistant.io/apps/supervisor-api/supervisor/#jobs)
 - [App-Konfiguration und Mounts](https://contributors.home-assistant.io/apps/reference/configuration/)
+
+## Coordinator (U7k-3a): dauerhafte Install-/Rücknahme-Transaktion
+
+`tools/ha_app_executor/coordinator.py` und `source_swap.py` verbinden die
+bisherigen Bausteine zu einer Transaktion für das feste Ziel `local_sdui_ha`
+(Ordner `/addons/local/sdui_ha`). Dieser Umfang ist weiterhin **nur Code**:
+kein App-Paket, keine CLI-Anbindung, kein Bridge-Client, keine Liveeinrichtung
+(folgt in U7k-3b, U7k-4b und dem Pilot U7k-5 mit eigenen Freigaben).
+
+**Eingang.** Kandidat und Pin müssen aus der signaturprüfenden Release-Bridge
+und der Eigentümerfreigabe stammen; der Coordinator prüft Kandidat gegen Pin,
+Hostversion (`/core/info`) gegen `min_ha_version` und das ZIP mit
+`verify_archive` gegen die **im Code gepinnte Policy** `POLICY` (aarch64,
+Werte aus dem geprüften Release `v1.0.14`; Änderungen nur per PR). Die
+Policy wurde gegen das echte Release-ZIP 1.0.14 (22 Dateien) geprüft.
+
+**Vorbedingungen (nur lesen).** App lokal gebaut, `auto_update: false`,
+Zustand `started`, angebotene Version gleich installierter Version (kein
+offenes Update), Zielversion ungleich installierter Version und genau ein
+sichtbarer Ordner in `/addons/local` mit Slug `sdui_ha` (sonst
+`slug_ambiguous`). Eine aktive, nicht abgeschlossene Operation blockiert jede
+andere (`operation_active`).
+
+**Ablauf `install`** (Journal `/data/ops/<id>/tx`, jeder Schritt vor der Aktion):
+
+1. `PREPARED`: bisherige Version und Inhaltsdigest des Live-Ordners festhalten.
+2. App-Teilsicherung über `JournaledSupervisor`; die Sicherungskennung kommt
+   ausschließlich aus der `reference` des erfolgreichen Jobs und wird im
+   Backup-Inventar gegen App und bisherige Version geprüft (`BACKED_UP`).
+3. Bisherigen Quellordner als Tar nach `/data/ops/<id>/prev-src.tar`
+   (`SOURCE_SAVED`). Nötig, weil die automatischen Vollsicherungen den Ordner
+   `addons/local` nicht enthalten (lesender HA-Befund 17.11.2026).
+4. Quelltausch mit eigenem Journal: Paket nach `.sdui_ha.new-<id>`, Live-Ordner
+   nach `.sdui_ha.old-<id>`, neuer Ordner nach `sdui_ha`. Nach einem Absturz
+   entscheidet Journal plus Dateisystem; jede andere Lage ergibt
+   `swap_state_unknown` (`SWAPPED`).
+5. `POST /store/reload` (betrifft alle Repositories) und Prüfung der angebotenen
+   Version (`RELOADED`); Abweichung → `STOPPED offered_version_mismatch`.
+6. Update über `JournaledSupervisor` mit der Sicherungskennung (`UPDATED`).
+7. Prüfung: Version = Pin, Zustand `started`, Ordnerinhalt = Paketinhalt
+   (`INSTALLED`); sonst `VERIFY_FAILED`.
+
+Ungeklärte Jobs (`PENDING`, `UNKNOWN`, `JOB_FAILED`) stoppen den Ablauf mit
+Grund im Journal; ein erneuter Aufruf setzt fort, sendet aber nie einen
+Schreibaufruf erneut. Es gibt keine automatische Rücknahme.
+
+**Ablauf `rollback`** (gesonderte Freigabe, `operation_id` Pflicht, erst ab
+`SWAPPED`): Quellen aus `.sdui_ha.old-<id>` zurücktauschen (Inhalt muss dem
+festgehaltenen Digest entsprechen; der aktuelle Ordner wird `.sdui_ha.rej-<id>`),
+Store neu laden, App-Sicherung per Teilwiederherstellung zurückspielen, Version,
+Zustand und Ordnerinhalt prüfen (`ROLLED_BACK`). **Bevor irgendetwas geändert
+wird**, verlangt die Rücknahme einen geklärten Update-Job (nie gesendet oder
+`JOB_SUCCEEDED`/`JOB_FAILED`, sonst `update_unresolved`), einen Live-Ordner mit
+genau dem Paketinhalt dieser Operation und nach dem Update die Zielversion
+(sonst `operation_superseded`, z. B. bei einer späteren Operation oder fremder
+Änderung). Wurde nie ein Update gesendet (Stopp bei `offered_version_mismatch`),
+entfällt die Teilwiederherstellung, damit keine App-Daten seit der Sicherung
+verloren gehen. Die Wiederherstellungs-Journalbindung trägt Commit und Digest
+der Transaktion; geprüft wird nur, dass die Sicherung die bisherige Version enthält.
+
+**`abandon`** (gesonderte Freigabe): gibt eine aktive Operation frei, die vor dem
+Quelltausch gestoppt ist (z. B. fehlgeschlagene Sicherung oder `source_changed`),
+nur wenn der Sicherungsjob geklärt und das Tausch-Journal leer ist. Es wird nichts
+gelöscht; die Sicherung bleibt in HA.
+
+Das Tar der alten Quellen wird nach dem Schreiben erneut gelesen und gegen den
+festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). Fehlt der
+`.old`-Ordner, bleibt das Tar als manueller Rückweg; ein automatisches Entpacken
+ist bewusst nicht enthalten.
+
+**Grenzen.** Kein Nachweis des tatsächlich laufenden Containerinhalts (nur
+Version, Zustand, Ordnerinhalt). Was eine Teilsicherung einer lokalen App
+genau zurückholt (Daten, Optionen, Image), ist im Pilot zu belegen. Der
+Coordinator räumt `.old`, `.rej` und Tar nicht auf; das ist eine eigene,
+freizugebende Aufgabe.
+
+Tests: `tests/test_ha_app_coordinator.py` (HTTP-Doppelgänger an der
+HTTPConnection-Grenze, temporäres `/addons/local` und `/data`, Sockets
+gesperrt): Rundlauf install → rollback, Rücknahme bei ungeklärtem Update ohne jede Änderung abgewiesen, überholte Operation, `abandon` vor/nach dem Tausch, fehlende Freigabe, doppelter Slug,
+`auto_update`/offenes Update, manipuliertes ZIP, ausstehende Sicherung ohne
+erneutes Absenden, verlorene Update-Antwort (blockiert auch die Rücknahme),
+parallele Operation, falsche angebotene Version mit anschließender Rücknahme,
+Absturz nach jedem Transaktions-Schreibvorgang, Absturz zwischen den
+Umbenennungen und vor dem Journaleintrag, unerwartete Ordnerlage, Symlinks.
