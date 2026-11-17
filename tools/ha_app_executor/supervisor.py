@@ -77,6 +77,23 @@ class SupervisorClient:
     def job(self, job_id):
         return self._request("GET", "/jobs/" + identifier(job_id))
 
+    def core_version(self):
+        version = self._request("GET", "/core/info").get("version")
+        if type(version) is not str:
+            raise ExecutorError("supervisor_response_invalid")
+        return version
+
+    def store_reload(self):
+        # Re-reads every repository's metadata (also other local apps); no job id.
+        self._request("POST", "/store/reload")
+
+    def backup_reference(self, job_id):
+        """Backup slug named by a finished backup job; never guessed from listings."""
+        job = self.job(job_id)
+        if job_outcome(job, job_id) != "JOB_SUCCEEDED":
+            raise ExecutorError("supervisor_job_invalid")
+        return identifier(job.get("reference"))
+
     def backup_info(self, backup_id):
         data = self._request("GET", "/backups/" + identifier(backup_id) + "/info")
         return {key: data.get(key) for key in ("slug", "addons", "homeassistant", "folders")}
