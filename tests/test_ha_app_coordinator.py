@@ -359,7 +359,10 @@ class SourceSwapTests(unittest.TestCase):
         self.expected = files_digest(self.files)
 
     def run_swap(self):
-        return SourceSwap(SwapJournal(self.journal_dir)).run("install", self.op, self.expected, self.files)
+        from tools.ha_app_executor.source_swap import files_digest
+        return SourceSwap(SwapJournal(self.journal_dir)).run(
+            "install", self.op, self.expected, self.files,
+            retire_expected=files_digest({"config.yaml": OLD_CONFIG}))
 
     def test_crash_between_renames_resumes_from_filesystem(self):
         import os
@@ -409,7 +412,8 @@ class SourceSwapTests(unittest.TestCase):
         self.assertFalse((self.base / (".sdui_ha.old-" + self.op)).exists())
         old_files = {"config.yaml": OLD_CONFIG}
         from tools.ha_app_executor.source_swap import files_digest
-        back = SourceSwap(SwapJournal(self.back_dir)).run("restore", self.op, files_digest(old_files), old_files)
+        back = SourceSwap(SwapJournal(self.back_dir)).run(
+            "restore", self.op, files_digest(old_files), old_files, retire_expected=self.expected)
         self.assertEqual(back["result"], "DONE")
         self.assertEqual([p.name for p in self.base.iterdir()], ["sdui_ha"])
         self.assertEqual((self.live / "config.yaml").read_bytes(), OLD_CONFIG)
@@ -426,6 +430,27 @@ class SourceSwapTests(unittest.TestCase):
         self.assertTrue((self.base / (".sdui_ha.old-" + self.op)).exists())
         self.assertEqual(self.run_swap()["result"], "DONE")
         self.assertEqual([p.name for p in self.base.iterdir()], ["sdui_ha"])
+
+    def test_changed_displaced_folder_is_kept(self):
+        original = SwapJournal.write
+        def crash(journal, state):
+            original(journal, state)
+            if state["phase"] == "DONE":
+                raise OSError("crash")
+        with patch.object(SwapJournal, "write", crash):
+            with self.assertRaises(OSError):
+                self.run_swap()
+        old = self.base / (".sdui_ha.old-" + self.op)
+        (old / "edited.txt").write_text("owner edit")
+        with self.assertRaisesRegex(ExecutorError, "displaced_unexpected"):
+            self.run_swap()
+        self.assertTrue((old / "edited.txt").exists())
+
+    def test_symlinked_folder_in_tree_refused(self):
+        from tools.ha_app_executor.source_swap import slug_folders as scan
+        (self.base / "linked").symlink_to(self.live)
+        with self.assertRaisesRegex(ExecutorError, "addons_tree_unsafe"):
+            scan()
 
     def test_tar_round_trip_and_hostile_names(self):
         import tarfile, io as _io

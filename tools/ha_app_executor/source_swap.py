@@ -105,12 +105,16 @@ def slug_folders() -> list:
     Supervisor's own search) whose config declares slug sdui_ha; paths relative to it."""
     import json
     root = _base().parent
-    found = []
+    found, seen = [], 0
     for directory, subdirs, files in os.walk(root, followlinks=False):
+        for name in subdirs:
+            if (Path(directory) / name).is_symlink():
+                # Supervisor's search may follow it; refuse instead of guessing.
+                raise ExecutorError("addons_tree_unsafe")
         subdirs[:] = sorted(d for d in subdirs if d != ".git")
-        depth = len(Path(directory).relative_to(root).parts)
-        if depth >= 4:
-            subdirs[:] = []
+        seen += len(files) + len(subdirs)
+        if seen > 200000:
+            raise ExecutorError("addons_tree_too_large")
         for name in sorted(files):
             if not name.startswith("config.") or name.rsplit(".", 1)[-1] not in ("yaml", "yml", "json"):
                 continue
@@ -222,8 +226,9 @@ class SourceSwap:
     def __init__(self, journal: SwapJournal):
         self.journal = journal
 
-    def run(self, direction, operation_id, expected, files=None):
-        if direction not in ("install", "restore") or type(files) is not dict:
+    def run(self, direction, operation_id, expected, files=None, *, retire_expected=None):
+        if (direction not in ("install", "restore") or type(files) is not dict
+                or type(retire_expected) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", retire_expected)):
             raise ExecutorError("swap_input_invalid")
         with self.journal.lock():
             state = self.journal.read()
@@ -275,6 +280,9 @@ class SourceSwap:
             if state["phase"] == "DONE":
                 # Supervisor would read a second config with slug sdui_ha from it.
                 if _plain_directory(displaced):
+                    # Only delete exactly the content that is preserved elsewhere.
+                    if tree_digest(displaced) != retire_expected:
+                        raise ExecutorError("displaced_unexpected")
                     shutil.rmtree(displaced)
                     _fsync_directory(base)
                 state["phase"] = "RETIRED"

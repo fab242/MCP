@@ -94,6 +94,14 @@ class PackageTests(unittest.TestCase):
                           "watchdog", "ingress_port", "panel_icon"):
             self.assertNotIn(forbidden, keys)
 
+    def test_mount_path_matches_coordinator(self):
+        # The SSH app (same "addons" mapping at /addons) shows the live folder as
+        # /addons/local/sdui_ha; the coordinator scans the whole mapped tree.
+        from tools.ha_app_executor import source_swap
+        text = self.config()
+        self.assertRegex(text, r"- type: addons\n    read_only: false\n    path: /addons\n")
+        self.assertEqual(str(Path(source_swap.ADDONS_LOCAL).parent), "/addons")
+
     def test_dockerfile_pinned_and_minimal(self):
         text = (PACKAGE / "Dockerfile").read_text()
         self.assertRegex(text, r"FROM python:[0-9.]+-slim-bookworm@sha256:[0-9a-f]{64}\n")

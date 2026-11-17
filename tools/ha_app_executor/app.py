@@ -7,6 +7,8 @@ Options (/data/options.json, set by the owner in the app's configuration tab):
   bridge_url      http://<host>:<port> of the bridge forwarder (check/install)
   bridge_token    bearer for the bridge, never printed
 
+Options stay set after a run. Replays are harmless by design: install refuses
+once the pinned version is installed, a finished rollback/abandon does nothing.
 The Supervisor token comes from the app environment (SUPERVISOR_TOKEN) and is
 never printed or written. One JSON line is printed; values echoed back come only
 from fixed sets or validated identifiers.
@@ -77,8 +79,14 @@ def main():
         output["action"] = options["action"]
         result = run(options, supervisor_token=os.environ.get("SUPERVISOR_TOKEN", ""))
         output.update({key: value for key, value in result.items() if key in _ECHO})
-        code = 0 if output.get("result") in ("IDENTICAL", "DIFFERENT", "INSTALLED", "ROLLED_BACK",
-                                             "ABANDONED", "IDLE") else 2
+        result = output.get("result")
+        if result in ("IDENTICAL", "DIFFERENT", "INSTALLED", "ROLLED_BACK", "ABANDONED", "IDLE"):
+            code = 0
+        elif result in ("PENDING", "UNKNOWN"):
+            code = 2   # unresolved: rerun later, nothing is resubmitted
+        else:
+            code = 1   # STOPPED, JOB_FAILED, VERIFY_FAILED and anything else
+
     except ExecutorError as exc:
         output.update(result="FAILED", reason=exc.code)
         code = 1

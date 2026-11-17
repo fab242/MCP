@@ -281,7 +281,9 @@ andere (`operation_active`).
    `addons/local` nicht enthalten (lesender HA-Befund 17.11.2026).
 4. Quelltausch mit eigenem Journal: Paket nach `.sdui_ha.new-<id>`, Live-Ordner
    nach `.sdui_ha.old-<id>`, neuer Ordner nach `sdui_ha`, danach wird
-   `.sdui_ha.old-<id>` gelöscht (`RETIRED`; Inhalt liegt geprüft im Tar). Grund:
+   `.sdui_ha.old-<id>` gelöscht (`RETIRED`), aber nur wenn sein Inhalt exakt dem
+   festgehaltenen Digest des alten Stands entspricht, der vorher gegen das Tar
+   geprüft wurde (sonst bleibt er, Stopp mit `displaced_unexpected`). Grund:
    Supervisor sucht App-Konfigurationen im ganzen lokalen App-Baum, auch in
    versteckten Ordnern; ein verbliebener alter Ordner wäre eine zweite App mit
    Slug `sdui_ha`. Nach einem Absturz entscheidet Journal plus Dateisystem; jede
@@ -359,10 +361,21 @@ Delivery-Ausführer).
   `rollback`/`abandon`/`status` brauchen die Bridge nicht.
 - Der Supervisor-Token kommt aus `SUPERVISOR_TOKEN`. Ausgabe ist eine JSON-Zeile
   mit festen Feldern; Tokens und App-Optionen werden nie ausgegeben oder
-  gespeichert. Exit-Code 0 bei Endzustand, 2 bei Zwischenstand
-  (`PENDING`, `UNKNOWN`, `STOPPED`, `VERIFY_FAILED`), 1 bei Fehler.
+  gespeichert. Exit-Code 0 bei Endzustand, 2 bei ungeklärtem Zwischenstand
+  (`PENDING`, `UNKNOWN`), 1 bei Stopp oder Fehler (`STOPPED`, `JOB_FAILED`, `VERIFY_FAILED`, `FAILED`).
 - Basisimage per Digest gepinnt, nur Standardbibliothek, kein `RUN`; Tests
   prüfen Rechte, COPY-Liste und Import-Abschluss (`tests/test_ha_app_executor_package.py`).
+
+- Mount: Der Typ `addons` wird wie beim SSH-Terminal unter `/addons` eingebunden;
+  dort liegt der Live-Ordner als `/addons/local/sdui_ha` (Befund U7k-0). Der
+  Coordinator durchsucht den ganzen eingebundenen Baum (ohne Tiefenbegrenzung,
+  symbolische Ordnerverweise führen zu `addons_tree_unsafe`). Ein Test bindet den
+  Mount-Pfad an `ADDONS_LOCAL`.
+- Die Optionen bleiben nach einem Lauf gesetzt. Wiederholungen sind ohne Wirkung:
+  `install` verweigert bei bereits installierter Zielversion, eine abgeschlossene
+  Rücknahme oder `abandon` tut nichts mehr. Die Manager-Rolle kann Optionen
+  anderer Apps lesen; der Ausführer fragt sie nicht ab und gibt sie nie aus.
+  `bridge_url` ist LAN-HTTP (wie beim Delivery-Ausführer).
 
 Offen: eigener Bridge-Client mit Token nur für `sdui-ha` und Weiterleiter-Route
 (U7k-4b), Einrichtung der App und Pilot (U7k-5).

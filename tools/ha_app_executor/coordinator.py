@@ -214,8 +214,11 @@ class Coordinator:
         if state["phase"] == "SOURCE_SAVED":
             if files_digest(files) != state["package_tree"]:
                 raise ExecutorError("operation_conflict")
+            if tar_digest(directory / "prev-src.tar") != state["previous_tree"]:
+                raise ExecutorError("source_archive_mismatch")
             SourceSwap(SwapJournal(directory / "swap")).run(
-                "install", state["operation_id"], state["package_tree"], files)
+                "install", state["operation_id"], state["package_tree"], files,
+                retire_expected=state["previous_tree"])
             state["phase"], state["stopped"] = "SWAPPED", None
             journal.write(state)
         if state["phase"] == "SWAPPED":
@@ -338,7 +341,8 @@ class Coordinator:
             if files_digest(files) != state["previous_tree"]:
                 raise ExecutorError("source_archive_mismatch")
             SourceSwap(SwapJournal(directory / "swap-back")).run(
-                "restore", state["operation_id"], state["previous_tree"], files)
+                "restore", state["operation_id"], state["previous_tree"], files,
+                retire_expected=state["package_tree"])
             state["rollback"], state["stopped"] = "SOURCE_RESTORED", None
             journal.write(state)
         if state["rollback"] == "SOURCE_RESTORED":
