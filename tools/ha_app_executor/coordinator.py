@@ -18,11 +18,11 @@ import uuid
 from tools.ha_executor.core import ExecutorError
 from .core import DIGEST, Pin, Policy, VERSION, check_candidate, verify_archive
 from .source_swap import (
-    LIVE_NAME, SourceSwap, SwapJournal, archive_tree, files_digest, slug_folders, tree_digest,
+    LIVE_NAME, SourceSwap, SwapJournal, archive_tree, files_digest, slug_folders, tar_digest, tree_digest,
 )
 from . import source_swap
 from .state import StateStore
-from .supervisor import JournaledSupervisor, SupervisorJournal, identifier
+from .supervisor import TERMINAL_PHASES, JournaledSupervisor, SupervisorJournal, identifier
 
 OPS_DIRECTORY = "/data/ops"
 # Owner-side policy for sdui-ha 1.0.14 on the aarch64 host. Changing it requires a reviewed PR.
@@ -206,14 +206,16 @@ class Coordinator:
             if tree_digest(live) != state["previous_tree"]:
                 return self._stop(journal, state, "source_changed")
             archive_tree(live, directory / "prev-src.tar")
-            state["phase"] = "SOURCE_SAVED"
+            if tar_digest(directory / "prev-src.tar") != state["previous_tree"]:
+                raise ExecutorError("source_archive_mismatch")
+            state["phase"], state["stopped"] = "SOURCE_SAVED", None
             journal.write(state)
         if state["phase"] == "SOURCE_SAVED":
             if files_digest(files) != state["package_tree"]:
                 raise ExecutorError("operation_conflict")
             SourceSwap(SwapJournal(directory / "swap")).run(
                 "install", state["operation_id"], state["package_tree"], files)
-            state["phase"] = "SWAPPED"
+            state["phase"], state["stopped"] = "SWAPPED", None
             journal.write(state)
         if state["phase"] == "SWAPPED":
             self.client.store_reload()
@@ -256,6 +258,8 @@ class Coordinator:
                 state = journal.read()
                 if INSTALL_PHASES.index(state["phase"]) < INSTALL_PHASES.index("SWAPPED"):
                     raise ExecutorError("nothing_to_roll_back")
+                if state["rollback"] is None:
+                    self._rollback_preconditions(state)
                 if not active:
                     self.active.write({"operation_id": operation_id})
                 result = self._advance_rollback(journal, state)
@@ -263,24 +267,79 @@ class Coordinator:
                     self.active.write({})
                 return result
 
+    def _job_state(self, directory):
+        """Empty (never submitted), terminal, or resolved read-only via resume()."""
+        journal = SupervisorJournal(directory)
+        with journal.lock():
+            current = journal.read()
+        if not current:
+            return "EMPTY"
+        if current["phase"] in TERMINAL_PHASES:
+            return current["phase"]
+        return JournaledSupervisor(self.client, journal).resume()["result"]
+
+    def _rollback_preconditions(self, state):
+        """Checked before anything changes; refuses rather than swapping under a running job."""
+        directory = self.ops / state["operation_id"]
+        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        if self._job_state(directory / "update") not in ("EMPTY", "JOB_SUCCEEDED", "JOB_FAILED"):
+            raise ExecutorError("update_unresolved")
+        if tree_digest(live) != state["package_tree"]:
+            raise ExecutorError("operation_superseded")
+        if state["phase"] in ("UPDATED", "INSTALLED") and self.client.app_info()["version"] != state["pin"]["version"]:
+            raise ExecutorError("operation_superseded")
+
+    def abandon(self, operation_id, *, approved=False):
+        """Release an operation that stopped before its sources were changed."""
+        if approved is not True:
+            raise ExecutorError("approval_required")
+        journal = self._journal(operation_id)
+        directory = self.ops / operation_id
+        with self.active.lock():
+            if self.active.read().get("operation_id") != operation_id:
+                raise ExecutorError("operation_not_active")
+            with journal.lock():
+                state = journal.read()
+                if (state["rollback"] is not None
+                        or INSTALL_PHASES.index(state["phase"]) >= INSTALL_PHASES.index("SWAPPED")):
+                    raise ExecutorError("abandon_not_allowed")
+                if self._job_state(directory / "backup") not in ("EMPTY", "JOB_SUCCEEDED", "JOB_FAILED"):
+                    raise ExecutorError("backup_unresolved")
+                swap = SwapJournal(directory / "swap")
+                with swap.lock():
+                    if swap.read():
+                        raise ExecutorError("swap_unresolved")
+                state["stopped"] = "abandoned"
+                journal.write(state)
+                self.active.write({})
+        return {"result": "ABANDONED", "operation_id": operation_id, "phase": state["phase"]}
+
     def _advance_rollback(self, journal, state):
         directory = self.ops / state["operation_id"]
         live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        # The restore journal binds to this transaction; only the version field is
+        # semantically checked (backup must contain the previous version). Commit and
+        # digest identify the transaction's package, not the provenance of 1.0.13.
         previous = Pin(state["previous_version"], state["pin"]["source_commit"], state["pin"]["digest"])
         if state["rollback"] is None:
-            state["rollback"], state["stopped"] = "STARTED", None
+            state["rollback"] = "STARTED"
             journal.write(state)
         if state["rollback"] == "STARTED":
             SourceSwap(SwapJournal(directory / "swap-back")).run(
                 "restore", state["operation_id"], state["previous_tree"])
-            state["rollback"] = "SOURCE_RESTORED"
+            state["rollback"], state["stopped"] = "SOURCE_RESTORED", None
             journal.write(state)
         if state["rollback"] == "SOURCE_RESTORED":
             self.client.store_reload()
             offered = self.client.store_info()
-            if offered["version_latest"] != state["previous_version"]:
+            if offered["available"] is not True or offered["version_latest"] != state["previous_version"]:
                 return self._stop(journal, state, "offered_version_mismatch")
             state["rollback"], state["stopped"] = "RELOADED", None
+            journal.write(state)
+        if state["rollback"] == "RELOADED" and self._job_state(directory / "update") == "EMPTY":
+            # No update was ever submitted: the app still runs the previous version and
+            # its data; a partial restore would only discard data written since the backup.
+            state["rollback"] = "RESTORED"
             journal.write(state)
         if state["rollback"] == "RELOADED":
             job = self._job(directory / "restore", "restore", previous, state["backup_id"])

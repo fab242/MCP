@@ -297,8 +297,23 @@ Schreibaufruf erneut. Es gibt keine automatische Rücknahme.
 `SWAPPED`): Quellen aus `.sdui_ha.old-<id>` zurücktauschen (Inhalt muss dem
 festgehaltenen Digest entsprechen; der aktuelle Ordner wird `.sdui_ha.rej-<id>`),
 Store neu laden, App-Sicherung per Teilwiederherstellung zurückspielen, Version,
-Zustand und Ordnerinhalt prüfen (`ROLLED_BACK`). Ein ungeklärter Update-Job
-sperrt die Wiederherstellung über die gemeinsame Zielsperre. Fehlt der
+Zustand und Ordnerinhalt prüfen (`ROLLED_BACK`). **Bevor irgendetwas geändert
+wird**, verlangt die Rücknahme einen geklärten Update-Job (nie gesendet oder
+`JOB_SUCCEEDED`/`JOB_FAILED`, sonst `update_unresolved`), einen Live-Ordner mit
+genau dem Paketinhalt dieser Operation und nach dem Update die Zielversion
+(sonst `operation_superseded`, z. B. bei einer späteren Operation oder fremder
+Änderung). Wurde nie ein Update gesendet (Stopp bei `offered_version_mismatch`),
+entfällt die Teilwiederherstellung, damit keine App-Daten seit der Sicherung
+verloren gehen. Die Wiederherstellungs-Journalbindung trägt Commit und Digest
+der Transaktion; geprüft wird nur, dass die Sicherung die bisherige Version enthält.
+
+**`abandon`** (gesonderte Freigabe): gibt eine aktive Operation frei, die vor dem
+Quelltausch gestoppt ist (z. B. fehlgeschlagene Sicherung oder `source_changed`),
+nur wenn der Sicherungsjob geklärt und das Tausch-Journal leer ist. Es wird nichts
+gelöscht; die Sicherung bleibt in HA.
+
+Das Tar der alten Quellen wird nach dem Schreiben erneut gelesen und gegen den
+festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). Fehlt der
 `.old`-Ordner, bleibt das Tar als manueller Rückweg; ein automatisches Entpacken
 ist bewusst nicht enthalten.
 
@@ -310,7 +325,7 @@ freizugebende Aufgabe.
 
 Tests: `tests/test_ha_app_coordinator.py` (HTTP-Doppelgänger an der
 HTTPConnection-Grenze, temporäres `/addons/local` und `/data`, Sockets
-gesperrt): Rundlauf install → rollback, fehlende Freigabe, doppelter Slug,
+gesperrt): Rundlauf install → rollback, Rücknahme bei ungeklärtem Update ohne jede Änderung abgewiesen, überholte Operation, `abandon` vor/nach dem Tausch, fehlende Freigabe, doppelter Slug,
 `auto_update`/offenes Update, manipuliertes ZIP, ausstehende Sicherung ohne
 erneutes Absenden, verlorene Update-Antwort (blockiert auch die Rücknahme),
 parallele Operation, falsche angebotene Version mit anschließender Rücknahme,

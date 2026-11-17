@@ -208,9 +208,14 @@ class CoordinatorTests(unittest.TestCase):
         self.server.fail_post = None
         self.assertEqual(self.install()["result"], "UNKNOWN")
         self.assertEqual(self.server.posts.count("update"), 1)
-        with self.assertRaises(ExecutorError):
+        live_before, posts_before = tree_digest(self.live), list(self.server.posts)
+        status_before = self.coordinator().status()
+        with self.assertRaisesRegex(ExecutorError, "update_unresolved"):
             self.coordinator().rollback(result["operation_id"], approved=True)
-        self.assertNotIn("restore", self.server.posts)
+        self.assertEqual(tree_digest(self.live), live_before)
+        self.assertEqual(self.server.posts, posts_before)
+        self.assertEqual(self.coordinator().status(), status_before)
+        self.assertEqual(status_before["stopped"], "update_unknown")
 
     def test_other_install_blocked_while_operation_unfinished(self):
         self.server.fail_post = "update"
@@ -236,7 +241,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(tree_digest(self.live), self.old_tree)
 
     def test_crash_after_each_transaction_write_resumes(self):
-        for crash_at in range(1, 7):
+        for crash_at in range(1, 8):
             with self.subTest(crash_at=crash_at):
                 self.setUp()
                 calls = {"n": 0}
@@ -253,6 +258,43 @@ class CoordinatorTests(unittest.TestCase):
                 self.assertEqual(self.server.posts.count("backup"), 1)
                 self.assertEqual(self.server.posts.count("update"), 1)
                 self.assertEqual(self.server.version, "1.0.14")
+
+    def test_rollback_after_successful_update_is_unblocked(self):
+        self.server.job_done = False
+        result = self.install(self.coordinator(max_polls=0))
+        self.assertEqual(result["result"], "PENDING")      # backup still running
+        self.server.finish()
+        self.server.job_done = True
+        result = self.install()
+        self.assertEqual(result["result"], "INSTALLED")
+        self.assertEqual(self.coordinator().rollback(result["operation_id"], approved=True)["result"], "ROLLED_BACK")
+
+    def test_superseded_operation_cannot_be_rolled_back(self):
+        first = self.install()
+        (self.live / "app" / "main.py").write_bytes(b"# changed by someone else\n")
+        with self.assertRaisesRegex(ExecutorError, "operation_superseded"):
+            self.coordinator().rollback(first["operation_id"], approved=True)
+        self.assertNotIn("restore", self.server.posts)
+
+    def test_abandon_only_before_sources_change(self):
+        self.server.job_errors = True                       # backup job fails
+        result = self.install()
+        self.assertEqual(result["result"], "JOB_FAILED")
+        with self.assertRaisesRegex(ExecutorError, "nothing_to_roll_back"):
+            self.coordinator().rollback(result["operation_id"], approved=True)
+        with self.assertRaises(ExecutorError):
+            self.coordinator().abandon(result["operation_id"])
+        self.assertEqual(self.coordinator().abandon(result["operation_id"], approved=True)["result"], "ABANDONED")
+        self.assertEqual(self.coordinator().status()["result"], "IDLE")
+        self.assertEqual(tree_digest(self.live), self.old_tree)
+        self.server.job_errors = False
+        self.assertEqual(self.install()["result"], "INSTALLED")
+
+    def test_abandon_refused_after_swap(self):
+        self.server.fail_post = "update"
+        result = self.install()
+        with self.assertRaisesRegex(ExecutorError, "abandon_not_allowed"):
+            self.coordinator().abandon(result["operation_id"], approved=True)
 
     def test_rollback_requires_known_operation(self):
         with self.assertRaisesRegex(ExecutorError, "operation_unknown"):

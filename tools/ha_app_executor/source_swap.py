@@ -141,6 +141,18 @@ def archive_tree(source, destination) -> None:
         os.fsync(handle.fileno())
 
 
+def tar_digest(path) -> str:
+    """Re-read a written source archive and compute the same digest as tree_digest."""
+    pairs = []
+    with tarfile.open(path, mode="r:") as archive:
+        for member in archive.getmembers():
+            if not member.isreg():
+                raise ExecutorError("source_archive_invalid")
+            handle = archive.extractfile(member)
+            pairs.append((member.name, hashlib.sha256(handle.read()).hexdigest()))
+    return files_digest_from_pairs(pairs)
+
+
 class SwapJournal(StateStore):
     @staticmethod
     def validate(value):
