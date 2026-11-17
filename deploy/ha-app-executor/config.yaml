@@ -1,0 +1,39 @@
+# Local Home Assistant app: one-shot executor for the app target sdui-ha (U7k-3b).
+# Not installed by a merge. The owner's pin (or operation id) in the options is the approval.
+# See docs/private-delivery/HA_APP_EXECUTOR.md.
+name: "MCP App Executor"
+version: "0.1.0"
+slug: "mcp_app_executor"
+description: "Updates or rolls back the local app sdui-ha to one owner-pinned, bridge-verified release with backup and journal, then exits."
+arch:
+  - aarch64
+  - amd64
+startup: once
+boot: manual
+init: false
+host_network: false
+hassio_api: true
+hassio_role: manager
+homeassistant_api: false
+auth_api: false
+ingress: false
+map:
+  - type: addons
+    read_only: false
+    path: /addons
+options:
+  action: "check"
+  version: ""
+  source_commit: ""
+  digest: ""
+  operation_id: ""
+  bridge_url: ""
+  bridge_token: ""
+schema:
+  action: "list(check|install|rollback|abandon|status)"
+  version: "str"
+  source_commit: "str"
+  digest: "str"
+  operation_id: "str"
+  bridge_url: "str"
+  bridge_token: "password"

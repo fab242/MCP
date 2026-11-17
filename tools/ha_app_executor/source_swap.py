@@ -5,6 +5,12 @@ them derived from the operation identifier: the live folder ``sdui_ha``, a
 staging folder and a displaced folder. Every rename is journaled first; after a
 crash the filesystem plus journal decide the next step or the result is
 ``swap_state_unknown`` (never a guess, never a delete of the live folder).
+
+Supervisor finds local apps by searching the whole local app tree for config
+files, hidden folders included. A staging or displaced folder therefore must not
+survive until the next store reload: the displaced folder is deleted right after
+the swap ("RETIRED"). Its content is preserved elsewhere (the verified source
+archive for install, the signed release for a rollback).
 """
 from __future__ import annotations
 
@@ -95,14 +101,24 @@ def files_digest(files: dict) -> str:
 
 
 def slug_folders() -> list:
-    """Visible folders whose config declares slug sdui_ha (YAML line or JSON)."""
+    """Every folder in the whole mounted local app tree (hidden ones included, like
+    Supervisor's own search) whose config declares slug sdui_ha; paths relative to it."""
     import json
-    found = []
-    for entry in sorted(_base().iterdir()):
-        if entry.name.startswith(".") or entry.is_symlink() or not entry.is_dir():
-            continue
-        for name in ("config.yaml", "config.yml", "config.json"):
-            config = entry / name
+    root = _base().parent
+    found, seen = [], 0
+    for directory, subdirs, files in os.walk(root, followlinks=False):
+        for name in subdirs:
+            if (Path(directory) / name).is_symlink():
+                # Supervisor's search may follow it; refuse instead of guessing.
+                raise ExecutorError("addons_tree_unsafe")
+        subdirs[:] = sorted(d for d in subdirs if d != ".git")
+        seen += len(files) + len(subdirs)
+        if seen > 200000:
+            raise ExecutorError("addons_tree_too_large")
+        for name in sorted(files):
+            if not name.startswith("config.") or name.rsplit(".", 1)[-1] not in ("yaml", "yml", "json"):
+                continue
+            config = Path(directory) / name
             if config.is_symlink() or not config.is_file():
                 continue
             text = config.read_text(encoding="utf-8", errors="replace")[:65536]
@@ -114,9 +130,14 @@ def slug_folders() -> list:
             except ValueError:
                 pass
             if APP_SLUG in slugs:
-                found.append(entry.name)
+                found.append(Path(directory).relative_to(root).as_posix())
                 break
-    return found
+    return sorted(found)
+
+
+def live_relative() -> str:
+    base = _base()
+    return (base.relative_to(base.parent) / LIVE_NAME).as_posix()
 
 
 def archive_tree(source, destination) -> None:
@@ -141,16 +162,35 @@ def archive_tree(source, destination) -> None:
         os.fsync(handle.fileno())
 
 
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,99}\Z")
+
+
+def tar_files(path) -> dict:
+    """Contents of a source archive written by archive_tree; strict names, regular files."""
+    files, total = {}, 0
+    try:
+        with tarfile.open(path, mode="r:") as archive:
+            for member in archive.getmembers():
+                parts = member.name.split("/")
+                if (not member.isreg() or len(parts) > 8 or member.name in files
+                        or any(not _SAFE_NAME.fullmatch(part) for part in parts)):
+                    raise ExecutorError("source_archive_invalid")
+                total += member.size
+                if len(files) >= MAX_TREE_FILES or total > MAX_TREE_BYTES:
+                    raise ExecutorError("source_archive_invalid")
+                files[member.name] = archive.extractfile(member).read()
+    except (OSError, tarfile.TarError):
+        raise ExecutorError("source_archive_invalid") from None
+    for name in files:
+        prefix = name.split("/")
+        if any("/".join(prefix[:i]) in files for i in range(1, len(prefix))):
+            raise ExecutorError("source_archive_invalid")
+    return files
+
+
 def tar_digest(path) -> str:
     """Re-read a written source archive and compute the same digest as tree_digest."""
-    pairs = []
-    with tarfile.open(path, mode="r:") as archive:
-        for member in archive.getmembers():
-            if not member.isreg():
-                raise ExecutorError("source_archive_invalid")
-            handle = archive.extractfile(member)
-            pairs.append((member.name, hashlib.sha256(handle.read()).hexdigest()))
-    return files_digest_from_pairs(pairs)
+    return files_digest(tar_files(path))
 
 
 class SwapJournal(StateStore):
@@ -160,12 +200,12 @@ class SwapJournal(StateStore):
         try:
             if (type(value) is not dict or set(value) != keys or value["schema"] != 1
                     or value["direction"] not in {"install", "restore"}
-                    or value["phase"] not in {"INTENT", "STAGED", "DISPLACED", "DONE"}
+                    or value["phase"] not in {"INTENT", "STAGED", "DISPLACED", "DONE", "RETIRED"}
                     or not OPERATION.fullmatch(value["operation_id"])):
                 raise ValueError()
             suffix = value["operation_id"]
             names = {"install": (".sdui_ha.new-" + suffix, ".sdui_ha.old-" + suffix),
-                     "restore": (".sdui_ha.old-" + suffix, ".sdui_ha.rej-" + suffix)}[value["direction"]]
+                     "restore": (".sdui_ha.back-" + suffix, ".sdui_ha.rej-" + suffix)}[value["direction"]]
             if (value["staged"], value["displaced"]) != names:
                 raise ValueError()
             if type(value["expected"]) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", value["expected"]):
@@ -174,27 +214,29 @@ class SwapJournal(StateStore):
             raise ExecutorError("state_invalid") from None
 
 
+def _names(direction, suffix):
+    return ((".sdui_ha.new-" + suffix, ".sdui_ha.old-" + suffix) if direction == "install"
+            else (".sdui_ha.back-" + suffix, ".sdui_ha.rej-" + suffix))
+
+
 class SourceSwap:
-    """install: stage package as .new, live → .old, .new → live.
-    restore: live → .rej, .old → live (the .old folder must still match)."""
+    """Stage ``files`` (package for install, verified archive for restore), move the
+    live folder aside, move the staged folder live, then delete the displaced folder."""
 
     def __init__(self, journal: SwapJournal):
         self.journal = journal
 
-    def run(self, direction, operation_id, expected, files=None):
-        if direction == "install" and type(files) is not dict:
+    def run(self, direction, operation_id, expected, files=None, *, retire_expected=None):
+        if (direction not in ("install", "restore") or type(files) is not dict
+                or type(retire_expected) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", retire_expected)):
             raise ExecutorError("swap_input_invalid")
         with self.journal.lock():
             state = self.journal.read()
             base = _base()
             if not state:
-                suffix = operation_id
-                staged, displaced = ((".sdui_ha.new-" + suffix, ".sdui_ha.old-" + suffix)
-                                     if direction == "install" else
-                                     (".sdui_ha.old-" + suffix, ".sdui_ha.rej-" + suffix))
-                if _plain_directory(base / displaced) or not _plain_directory(base / LIVE_NAME):
-                    raise ExecutorError("swap_precondition")
-                if direction == "install" and _plain_directory(base / staged):
+                staged, displaced = _names(direction, operation_id)
+                if (_plain_directory(base / displaced) or _plain_directory(base / staged)
+                        or not _plain_directory(base / LIVE_NAME)):
                     raise ExecutorError("swap_precondition")
                 state = {"schema": 1, "operation_id": operation_id, "direction": direction,
                          "phase": "INTENT", "staged": staged, "displaced": displaced,
@@ -205,10 +247,9 @@ class SourceSwap:
             live, staged, displaced = base / LIVE_NAME, base / state["staged"], base / state["displaced"]
 
             if state["phase"] == "INTENT":
-                if direction == "install":
-                    if _plain_directory(staged):
-                        shutil.rmtree(staged)  # our own incomplete staging, named by operation id
-                    self._stage(staged, files)
+                if _plain_directory(staged):
+                    shutil.rmtree(staged)  # our own incomplete staging, named by operation id
+                self._stage(staged, files)
                 if not _plain_directory(staged) or tree_digest(staged) != expected:
                     raise ExecutorError("swap_stage_mismatch")
                 state["phase"] = "STAGED"
@@ -236,7 +277,17 @@ class SourceSwap:
 
             if tree_digest(live) != expected:
                 raise ExecutorError("swap_result_mismatch")
-            return {"result": "DONE", "displaced": state["displaced"]}
+            if state["phase"] == "DONE":
+                # Supervisor would read a second config with slug sdui_ha from it.
+                if _plain_directory(displaced):
+                    # Only delete exactly the content that is preserved elsewhere.
+                    if tree_digest(displaced) != retire_expected:
+                        raise ExecutorError("displaced_unexpected")
+                    shutil.rmtree(displaced)
+                    _fsync_directory(base)
+                state["phase"] = "RETIRED"
+                self.journal.write(state)
+            return {"result": "DONE"}
 
     @staticmethod
     def _stage(staged, files):
