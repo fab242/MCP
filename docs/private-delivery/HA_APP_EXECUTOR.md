@@ -265,9 +265,9 @@ Policy wurde gegen das echte Release-ZIP 1.0.14 (22 Dateien) geprüft.
 
 **Vorbedingungen (nur lesen).** App lokal gebaut, `auto_update: false`,
 Zustand `started`, angebotene Version gleich installierter Version (kein
-offenes Update), Zielversion ungleich installierter Version und genau ein
-sichtbarer Ordner in `/addons/local` mit Slug `sdui_ha` (sonst
-`slug_ambiguous`). Eine aktive, nicht abgeschlossene Operation blockiert jede
+offenes Update), Zielversion ungleich installierter Version und im **ganzen**
+gemounteten App-Baum (`/addons`, auch versteckte Ordner, Tiefe ≤ 4) genau ein
+Ordner mit Slug `sdui_ha`, nämlich `local/sdui_ha` (sonst `slug_ambiguous`). Eine aktive, nicht abgeschlossene Operation blockiert jede
 andere (`operation_active`).
 
 **Ablauf `install`** (Journal `/data/ops/<id>/tx`, jeder Schritt vor der Aktion):
@@ -280,9 +280,15 @@ andere (`operation_active`).
    (`SOURCE_SAVED`). Nötig, weil die automatischen Vollsicherungen den Ordner
    `addons/local` nicht enthalten (lesender HA-Befund 17.11.2026).
 4. Quelltausch mit eigenem Journal: Paket nach `.sdui_ha.new-<id>`, Live-Ordner
-   nach `.sdui_ha.old-<id>`, neuer Ordner nach `sdui_ha`. Nach einem Absturz
-   entscheidet Journal plus Dateisystem; jede andere Lage ergibt
-   `swap_state_unknown` (`SWAPPED`).
+   nach `.sdui_ha.old-<id>`, neuer Ordner nach `sdui_ha`, danach wird
+   `.sdui_ha.old-<id>` gelöscht (`RETIRED`; Inhalt liegt geprüft im Tar). Grund:
+   Supervisor sucht App-Konfigurationen im ganzen lokalen App-Baum, auch in
+   versteckten Ordnern; ein verbliebener alter Ordner wäre eine zweite App mit
+   Slug `sdui_ha`. Nach einem Absturz entscheidet Journal plus Dateisystem; jede
+   andere Lage ergibt `swap_state_unknown` (`SWAPPED`). Restrisiko: ein
+   selbstständiges Store-Neuladen des Supervisors genau im Sekundenfenster
+   zwischen Bereitstellung und Löschen; die Prüfung der angebotenen Version fängt
+   eine falsche Auswahl ab.
 5. `POST /store/reload` (betrifft alle Repositories) und Prüfung der angebotenen
    Version (`RELOADED`); Abweichung → `STOPPED offered_version_mismatch`.
 6. Update über `JournaledSupervisor` mit der Sicherungskennung (`UPDATED`).
@@ -294,8 +300,9 @@ Grund im Journal; ein erneuter Aufruf setzt fort, sendet aber nie einen
 Schreibaufruf erneut. Es gibt keine automatische Rücknahme.
 
 **Ablauf `rollback`** (gesonderte Freigabe, `operation_id` Pflicht, erst ab
-`SWAPPED`): Quellen aus `.sdui_ha.old-<id>` zurücktauschen (Inhalt muss dem
-festgehaltenen Digest entsprechen; der aktuelle Ordner wird `.sdui_ha.rej-<id>`),
+`SWAPPED`): Quellen aus dem geprüften Tar über `.sdui_ha.back-<id>` zurücktauschen (Inhalt muss dem
+festgehaltenen Digest entsprechen; der verdrängte Paketordner `.sdui_ha.rej-<id>`
+wird anschließend gelöscht),
 Store neu laden, App-Sicherung per Teilwiederherstellung zurückspielen, Version,
 Zustand und Ordnerinhalt prüfen (`ROLLED_BACK`). **Bevor irgendetwas geändert
 wird**, verlangt die Rücknahme einen geklärten Update-Job (nie gesendet oder
@@ -313,15 +320,13 @@ nur wenn der Sicherungsjob geklärt und das Tausch-Journal leer ist. Es wird nic
 gelöscht; die Sicherung bleibt in HA.
 
 Das Tar der alten Quellen wird nach dem Schreiben erneut gelesen und gegen den
-festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). Fehlt der
-`.old`-Ordner, bleibt das Tar als manueller Rückweg; ein automatisches Entpacken
-ist bewusst nicht enthalten.
+festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). 
 
 **Grenzen.** Kein Nachweis des tatsächlich laufenden Containerinhalts (nur
 Version, Zustand, Ordnerinhalt). Was eine Teilsicherung einer lokalen App
 genau zurückholt (Daten, Optionen, Image), ist im Pilot zu belegen. Der
-Coordinator räumt `.old`, `.rej` und Tar nicht auf; das ist eine eigene,
-freizugebende Aufgabe.
+Coordinator räumt Operationsverzeichnisse und Tar unter `/data/ops` nicht auf;
+das ist eine eigene, freizugebende Aufgabe.
 
 Tests: `tests/test_ha_app_coordinator.py` (HTTP-Doppelgänger an der
 HTTPConnection-Grenze, temporäres `/addons/local` und `/data`, Sockets
@@ -331,3 +336,33 @@ erneutes Absenden, verlorene Update-Antwort (blockiert auch die Rücknahme),
 parallele Operation, falsche angebotene Version mit anschließender Rücknahme,
 Absturz nach jedem Transaktions-Schreibvorgang, Absturz zwischen den
 Umbenennungen und vor dem Journaleintrag, unerwartete Ordnerlage, Symlinks.
+
+## App-Paket `mcp_app_executor` (U7k-3b)
+
+`deploy/ha-app-executor/` (config.yaml, Dockerfile) und Einstieg
+`python -m tools.ha_app_executor.app`. Der Simulator-Einstieg `__main__` bleibt
+unverändert. Ein Merge installiert nichts; die Einrichtung auf dem Yellow ist ein
+eigener, freizugebender Schritt (Quellstand per Commit und Prüfsummen, wie beim
+Delivery-Ausführer).
+
+- `startup: once`, `boot: manual`, `init: false`, kein Host-Netz, kein Ingress,
+  `homeassistant_api: false`, `auth_api: false`, `hassio_api: true` mit
+  `hassio_role: manager` (nötig für Sicherung, Store und Update; breiter als
+  sdui-ha), einziges Mapping `addons` (rw) unter `/addons`; `/data` für Journale.
+- Optionen: `action` (`check | install | rollback | abandon | status`), Pin
+  (`version`, `source_commit`, `digest`), `operation_id`, `bridge_url`,
+  `bridge_token` (Typ `password`). Pin bzw. Operations-ID in den Optionen ist
+  die Freigabe des Eigentümers für genau diesen Lauf.
+- `check`/`install` holen Kandidat und Artefakt ausschließlich über den
+  Bridge-Weiterleiter (`/v1/projects/sdui-ha/...`); die Signatur prüft die
+  Bridge, Digest, Paketvertrag und Policy prüft der Ausführer.
+  `rollback`/`abandon`/`status` brauchen die Bridge nicht.
+- Der Supervisor-Token kommt aus `SUPERVISOR_TOKEN`. Ausgabe ist eine JSON-Zeile
+  mit festen Feldern; Tokens und App-Optionen werden nie ausgegeben oder
+  gespeichert. Exit-Code 0 bei Endzustand, 2 bei Zwischenstand
+  (`PENDING`, `UNKNOWN`, `STOPPED`, `VERIFY_FAILED`), 1 bei Fehler.
+- Basisimage per Digest gepinnt, nur Standardbibliothek, kein `RUN`; Tests
+  prüfen Rechte, COPY-Liste und Import-Abschluss (`tests/test_ha_app_executor_package.py`).
+
+Offen: eigener Bridge-Client mit Token nur für `sdui-ha` und Weiterleiter-Route
+(U7k-4b), Einrichtung der App und Pilot (U7k-5).

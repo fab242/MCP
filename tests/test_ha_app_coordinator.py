@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tools.ha_app_executor import coordinator as coord, source_swap
 from tools.ha_app_executor.coordinator import Coordinator
 from tools.ha_app_executor.core import ExecutorError, SLUG
-from tools.ha_app_executor.source_swap import SourceSwap, SwapJournal, tree_digest
+from tools.ha_app_executor.source_swap import SourceSwap, SwapJournal, slug_folders, tree_digest
 from tools.ha_app_executor.supervisor import SupervisorClient
 from tests.test_ha_app_executor import package
 
@@ -150,8 +150,10 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(result["result"], "INSTALLED")
         self.assertEqual(self.server.version, "1.0.14")
         self.assertEqual(self.server.posts, ["backup", "reload", "update"])
-        old = self.root / "addons" / "local" / (".sdui_ha.old-" + result["operation_id"])
-        self.assertEqual(tree_digest(old), self.old_tree)
+        # Displaced folder is gone (Supervisor would see a second sdui_ha); tar keeps it.
+        self.assertEqual(slug_folders(), ["local/sdui_ha"])
+        self.assertEqual(sorted(p.name for p in (self.root / "addons" / "local").iterdir()),
+                         ["sdui_ha", "termine_chat"])
         self.assertEqual(self.coordinator().check(self.candidate, self.archive, self.pin)["result"], "IDENTICAL")
         self.assertTrue((self.root / "data" / "ops" / result["operation_id"] / "prev-src.tar").is_file())
         back = self.coordinator().rollback(result["operation_id"], approved=True)
@@ -175,6 +177,18 @@ class CoordinatorTests(unittest.TestCase):
         (twin / "config.yaml").write_bytes(OLD_CONFIG)
         with self.assertRaisesRegex(ExecutorError, "slug_ambiguous"):
             self.install()
+        self.assertEqual(self.server.posts, [])
+
+    def test_stale_copy_anywhere_in_the_app_tree_blocks(self):
+        for relative in ("sdui-ha", "local/.hidden-copy"):
+            with self.subTest(relative=relative):
+                twin = self.root / "addons" / relative
+                twin.mkdir()
+                (twin / "config.yaml").write_bytes(OLD_CONFIG)
+                with self.assertRaisesRegex(ExecutorError, "slug_ambiguous"):
+                    self.install()
+                (twin / "config.yaml").unlink()
+                twin.rmdir()
         self.assertEqual(self.server.posts, [])
 
     def test_auto_update_or_pending_offer_blocks(self):
@@ -337,6 +351,8 @@ class SourceSwapTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.journal_dir = root / "swap"
         self.journal_dir.mkdir(mode=0o700)
+        self.back_dir = root / "swap-back"
+        self.back_dir.mkdir(mode=0o700)
         self.files = {"config.yaml": b'{"version": "1.0.14"}', "app/main.py": b"# new\n"}
         self.op = "c" * 32
         from tools.ha_app_executor.source_swap import files_digest
@@ -387,6 +403,43 @@ class SourceSwapTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutorError, "swap_state_unknown"):
             self.run_swap()
         self.assertTrue(self.live.exists())
+
+    def test_restore_direction_and_retire(self):
+        self.assertEqual(self.run_swap()["result"], "DONE")
+        self.assertFalse((self.base / (".sdui_ha.old-" + self.op)).exists())
+        old_files = {"config.yaml": OLD_CONFIG}
+        from tools.ha_app_executor.source_swap import files_digest
+        back = SourceSwap(SwapJournal(self.back_dir)).run("restore", self.op, files_digest(old_files), old_files)
+        self.assertEqual(back["result"], "DONE")
+        self.assertEqual([p.name for p in self.base.iterdir()], ["sdui_ha"])
+        self.assertEqual((self.live / "config.yaml").read_bytes(), OLD_CONFIG)
+
+    def test_crash_before_retire_resumes(self):
+        original = SwapJournal.write
+        def crash(journal, state):
+            original(journal, state)
+            if state["phase"] == "DONE":
+                raise OSError("crash")
+        with patch.object(SwapJournal, "write", crash):
+            with self.assertRaises(OSError):
+                self.run_swap()
+        self.assertTrue((self.base / (".sdui_ha.old-" + self.op)).exists())
+        self.assertEqual(self.run_swap()["result"], "DONE")
+        self.assertEqual([p.name for p in self.base.iterdir()], ["sdui_ha"])
+
+    def test_tar_round_trip_and_hostile_names(self):
+        import tarfile, io as _io
+        from tools.ha_app_executor.source_swap import archive_tree, tar_digest, tar_files
+        target = self.journal_dir.parent / "prev.tar"
+        archive_tree(self.live, target)
+        self.assertEqual(tar_digest(target), tree_digest(self.live))
+        bad = self.journal_dir.parent / "bad.tar"
+        with tarfile.open(bad, "w") as archive:
+            info = tarfile.TarInfo("../escape")
+            info.size = 1
+            archive.addfile(info, _io.BytesIO(b"x"))
+        with self.assertRaisesRegex(ExecutorError, "source_archive_invalid"):
+            tar_files(bad)
 
     def test_symlink_in_source_rejected(self):
         (self.live / "link").symlink_to("/etc/passwd")

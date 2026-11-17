@@ -18,7 +18,8 @@ import uuid
 from tools.ha_executor.core import ExecutorError
 from .core import DIGEST, Pin, Policy, VERSION, check_candidate, verify_archive
 from .source_swap import (
-    LIVE_NAME, SourceSwap, SwapJournal, archive_tree, files_digest, slug_folders, tar_digest, tree_digest,
+    LIVE_NAME, SourceSwap, SwapJournal, archive_tree, files_digest, live_relative, slug_folders,
+    tar_digest, tar_files, tree_digest,
 )
 from . import source_swap
 from .state import StateStore
@@ -103,7 +104,7 @@ class Coordinator:
         info = self.client.app_info()
         folders = slug_folders()
         live_tree = tree_digest(Path(source_swap.ADDONS_LOCAL) / LIVE_NAME)
-        identical = (info["version"] == pin.version and folders == [LIVE_NAME]
+        identical = (info["version"] == pin.version and folders == [live_relative()]
                      and live_tree == files_digest(files))
         return {"result": "IDENTICAL" if identical else "DIFFERENT",
                 "installed_version": info["version"], "state": info["state"],
@@ -153,7 +154,7 @@ class Coordinator:
                 or not VERSION.fullmatch(str(info["version"])) or info["version"] == pin.version
                 or offered["version_latest"] != info["version"]):
             raise ExecutorError("install_precondition")
-        if slug_folders() != [LIVE_NAME]:
+        if slug_folders() != [live_relative()]:
             raise ExecutorError("slug_ambiguous")
         live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
         operation_id = uuid.uuid4().hex
@@ -333,8 +334,11 @@ class Coordinator:
             state["rollback"] = "STARTED"
             journal.write(state)
         if state["rollback"] == "STARTED":
+            files = tar_files(directory / "prev-src.tar")
+            if files_digest(files) != state["previous_tree"]:
+                raise ExecutorError("source_archive_mismatch")
             SourceSwap(SwapJournal(directory / "swap-back")).run(
-                "restore", state["operation_id"], state["previous_tree"])
+                "restore", state["operation_id"], state["previous_tree"], files)
             state["rollback"], state["stopped"] = "SOURCE_RESTORED", None
             journal.write(state)
         if state["rollback"] == "SOURCE_RESTORED":
