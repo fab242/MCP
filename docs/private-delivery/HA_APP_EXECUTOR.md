@@ -321,6 +321,20 @@ Quelltausch gestoppt ist (z. B. fehlgeschlagene Sicherung oder `source_changed`)
 nur wenn der Sicherungsjob geklärt und das Tausch-Journal leer ist. Es wird nichts
 gelöscht; die Sicherung bleibt in HA.
 
+**`resolve`** (gesonderte Freigabe, Operations-ID als Option, U7k-8): Der
+Supervisor entfernt beendete Update-Jobs; nach einem schnellen Build (Pilot
+18.11.2026: ca. 13 s) liefert `GET /jobs/<id>` 404 und die Installation stoppt
+mit `UNKNOWN`/`update_unknown` in Phase `RELOADED`, obwohl das Update gelaufen
+ist. `resolve` beendet genau diesen Fall, ohne etwas an den Supervisor zu senden:
+Voraussetzung ist eine bestätigte Job-ID (POST beantwortet) und dass `/jobs/info`
+den Job (auch als Kindjob) nicht mehr führt (`update_running` sonst). Belege am
+Ziel entscheiden: Version = Pin, `started` und Live-Ordner = Paketinhalt →
+`JOB_SUCCEEDED`, danach die normale Prüfung bis `INSTALLED`; weiterhin die
+bisherige Version → `JOB_FAILED`, danach ist `rollback` möglich; alles andere →
+`resolve_refused` ohne Änderung. Ohne Job-ID (verlorene POST-Antwort) →
+`resolve_job_unconfirmed`. Das ist eine Eigentümerentscheidung auf Zustandsbeleg,
+kein Jobnachweis.
+
 Das Tar der alten Quellen wird nach dem Schreiben erneut gelesen und gegen den
 festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). 
 
@@ -337,7 +351,10 @@ gesperrt): Rundlauf install → rollback, Rücknahme bei ungeklärtem Update ohn
 erneutes Absenden, verlorene Update-Antwort (blockiert auch die Rücknahme),
 parallele Operation, falsche angebotene Version mit anschließender Rücknahme,
 Absturz nach jedem Transaktions-Schreibvorgang, Absturz zwischen den
-Umbenennungen und vor dem Journaleintrag, unerwartete Ordnerlage, Symlinks.
+Umbenennungen und vor dem Journaleintrag, unerwartete Ordnerlage, Symlinks;
+`resolve`: verschwundener erfolgreicher Update-Job → `INSTALLED` und Rücknahme,
+verschwundener erfolgloser Job → `JOB_FAILED` und Rücknahme, Job noch gelistet,
+abweichende Belege, fehlende Freigabe/Operation/Job-ID, nicht anwendbare Phasen.
 
 ## App-Paket `mcp_app_executor` (U7k-3b)
 
@@ -351,14 +368,14 @@ Delivery-Ausführer).
   `homeassistant_api: false`, `auth_api: false`, `hassio_api: true` mit
   `hassio_role: manager` (nötig für Sicherung, Store und Update; breiter als
   sdui-ha), einziges Mapping `addons` (rw) unter `/addons`; `/data` für Journale.
-- Optionen: `action` (`check | install | rollback | abandon | status`), Pin
+- Optionen: `action` (`check | install | rollback | abandon | resolve | status`), Pin
   (`version`, `source_commit`, `digest`), `operation_id`, `bridge_url`,
   `bridge_token` (Typ `password`). Pin bzw. Operations-ID in den Optionen ist
   die Freigabe des Eigentümers für genau diesen Lauf.
 - `check`/`install` holen Kandidat und Artefakt ausschließlich über den
   Bridge-Weiterleiter (`/v1/projects/sdui-ha/...`); die Signatur prüft die
   Bridge, Digest, Paketvertrag und Policy prüft der Ausführer.
-  `rollback`/`abandon`/`status` brauchen die Bridge nicht.
+  `rollback`/`abandon`/`resolve`/`status` brauchen die Bridge nicht.
 - Der Supervisor-Token kommt aus `SUPERVISOR_TOKEN`. Ausgabe ist eine JSON-Zeile
   mit festen Feldern; Tokens und App-Optionen werden nie ausgegeben oder
   gespeichert. Exit-Code 0 bei Endzustand, 2 bei ungeklärtem Zwischenstand

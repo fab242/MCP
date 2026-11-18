@@ -1,9 +1,9 @@
 """Run once inside the Home Assistant app ``mcp_app_executor`` and exit.
 
 Options (/data/options.json, set by the owner in the app's configuration tab):
-  action          check | install | rollback | abandon | status
+  action          check | install | rollback | abandon | resolve | status
   version, source_commit, digest   the owner's pin (check/install); the pin is the approval
-  operation_id    the transaction to roll back or abandon (rollback/abandon)
+  operation_id    the transaction to roll back, abandon or resolve (rollback/abandon/resolve)
   bridge_url      http://<host>:<port> of the bridge forwarder (check/install)
   bridge_token    bearer for the bridge, never printed
 
@@ -26,7 +26,7 @@ from .coordinator import Coordinator
 from .core import PROJECT, Pin
 from .supervisor import SupervisorClient
 
-ACTIONS = ("check", "install", "rollback", "abandon", "status")
+ACTIONS = ("check", "install", "rollback", "abandon", "resolve", "status")
 OPTION_KEYS = {"action", "version", "source_commit", "digest", "operation_id", "bridge_url", "bridge_token"}
 OPERATION = re.compile(r"[0-9a-f]{32}\Z")
 
@@ -51,12 +51,14 @@ def run(options, *, supervisor_token, bridge_factory=None, coordinator_factory=N
     action = options["action"]
     if action == "status":
         return coordinator.status()
-    if action in ("rollback", "abandon"):
+    if action in ("rollback", "abandon", "resolve"):
         if not OPERATION.fullmatch(options["operation_id"]):
             raise ExecutorError("operation_unknown")
         # Setting the action and operation id in the options is the owner's approval.
         if action == "rollback":
             return coordinator.rollback(options["operation_id"], approved=True)
+        if action == "resolve":
+            return coordinator.resolve(options["operation_id"], approved=True)
         return coordinator.abandon(options["operation_id"], approved=True)
     pin = Pin(options["version"], options["source_commit"], options["digest"])
     bridge = bridge_factory(options["bridge_url"], options["bridge_token"])

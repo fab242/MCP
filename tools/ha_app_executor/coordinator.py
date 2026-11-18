@@ -3,7 +3,9 @@
 The coordinator binds one owner pin, the verified package, the app backup, the
 previous source folder and the Supervisor jobs to one operation identifier.
 Every step is journaled before it acts. Unclear Supervisor jobs stop the run
-(``PENDING``/``UNKNOWN``); nothing is resubmitted or rolled back automatically.
+(``PENDING``/``UNKNOWN``); nothing is resubmitted or rolled back automatically. An
+UNKNOWN update the Supervisor no longer lists can be ended by the owner with
+``resolve`` (target evidence decides success or failure).
 Candidate and pin must come from the signature-verifying release bridge and the
 owner's approval; this module performs no signature check itself.
 """
@@ -268,6 +270,57 @@ class Coordinator:
                     self.active.write({"operation_id": operation_id})
                 result = self._advance_rollback(journal, state)
                 if result["result"] == "ROLLED_BACK":
+                    self.active.write({})
+                return result
+
+    # -- resolve ---------------------------------------------------------------------
+    def resolve(self, operation_id, *, approved=False):
+        """Owner-approved end of an update job that Supervisor no longer reports.
+
+        Supervisor drops finished jobs, so a fast update can stop as UNKNOWN although
+        it ran. Applies only to an install stopped at RELOADED with ``update_unknown``
+        whose update job id was confirmed and is no longer listed. Evidence about the
+        target decides: pinned version, started, live folder equal to the package ->
+        JOB_SUCCEEDED (then the normal verification continues to INSTALLED); still the
+        previous version -> JOB_FAILED (rollback becomes possible). Anything else
+        changes nothing. Nothing is submitted to Supervisor.
+        """
+        if approved is not True:
+            raise ExecutorError("approval_required")
+        journal = self._journal(operation_id)
+        directory = self.ops / operation_id
+        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        with self.active.lock():
+            if self.active.read().get("operation_id") != operation_id:
+                raise ExecutorError("operation_not_active")
+            with journal.lock():
+                state = journal.read()
+                if (state["rollback"] is not None or state["phase"] != "RELOADED"
+                        or state["stopped"] != "update_unknown"):
+                    raise ExecutorError("resolve_not_applicable")
+                engine = JournaledSupervisor(self.client, SupervisorJournal(directory / "update"))
+                job = engine.resume()
+                if job["result"] == "PENDING":
+                    raise ExecutorError("update_running")
+                if job["result"] == "UNKNOWN":
+                    if job["job_id"] is None:
+                        raise ExecutorError("resolve_job_unconfirmed")
+                    if self.client.job_listed(job["job_id"]):
+                        raise ExecutorError("update_running")
+                    info = self.client.app_info()
+                    if (info["version"] == state["pin"]["version"] and info["state"] == "started"
+                            and tree_digest(live) == state["package_tree"]):
+                        outcome = "JOB_SUCCEEDED"
+                    elif info["version"] == state["previous_version"]:
+                        outcome = "JOB_FAILED"
+                    else:
+                        raise ExecutorError("resolve_refused")
+                    engine.settle(outcome, approved=True)
+                elif job["result"] not in TERMINAL_PHASES:
+                    raise ExecutorError("resolve_not_applicable")
+                # The update journal is terminal now; continue without new submissions.
+                result = self._advance_install(journal, state, Pin(**state["pin"]), None)
+                if result["result"] == "INSTALLED":
                     self.active.write({})
                 return result
 
