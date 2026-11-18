@@ -26,12 +26,12 @@ from .state import StateStore
 from .supervisor import TERMINAL_PHASES, JournaledSupervisor, SupervisorJournal, identifier
 
 OPS_DIRECTORY = "/data/ops"
-# Owner-side policy for sdui-ha 1.0.14 on the aarch64 host. Changing it requires a reviewed PR.
+# Owner-side policy for sdui-ha 1.0.15 on the aarch64 host (Dockerfile pinnt die Basisimages selbst, siehe SDUI#18). Changing it requires a reviewed PR.
 POLICY = Policy(
     architecture="aarch64",
     config_digest="sha256:4497ab68417037ac96c2dda5d5a9780e84e78e32fb9be28c490a552f6eb8b06b",
     build_digest="sha256:fc334dbb6ebd8176ec99aa1100264571c9bd7695a13e1bd0ad494bd30868f169",
-    dockerfile_digest="sha256:47171eafac2c9c049f3b6f177eb2da3b0f229f01637d2922cf1fa13ba25408f5",
+    dockerfile_digest="sha256:ef433bbfa3237a406f0ef83c3997bd5c5a8c50e7b63ef03813c2b9afba2fea1c",
 )
 INSTALL_PHASES = ("PREPARED", "BACKED_UP", "SOURCE_SAVED", "SWAPPED", "RELOADED", "UPDATED", "INSTALLED")
 ROLLBACK_PHASES = (None, "STARTED", "SOURCE_RESTORED", "RELOADED", "RESTORED", "ROLLED_BACK")
