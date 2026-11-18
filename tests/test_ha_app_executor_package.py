@@ -51,6 +51,10 @@ class FakeCoordinator:
         FakeCoordinator.calls.append(("abandon", operation_id, approved))
         return {"result": "ABANDONED", "operation_id": operation_id}
 
+    def resolve(self, operation_id, approved=False):
+        FakeCoordinator.calls.append(("resolve", operation_id, approved))
+        return {"result": "INSTALLED", "operation_id": operation_id}
+
     def status(self):
         return {"result": "IDLE"}
 
@@ -85,7 +89,7 @@ class PackageTests(unittest.TestCase):
                      "host_network: false", "hassio_api: true", "hassio_role: manager",
                      "homeassistant_api: false", "auth_api: false", "ingress: false",
                      'bridge_token: "password"',
-                     'action: "list(check|install|rollback|abandon|status)"'):
+                     'action: "list(check|install|rollback|abandon|resolve|status)"'):
             self.assertIn(line, text)
         self.assertEqual(re.findall(r"- type: (\S+)", text), ["addons"])
         keys = set(re.findall(r"(?m)^\s*([a-z_]+):", text))
@@ -130,13 +134,14 @@ class PackageTests(unittest.TestCase):
     def test_rollback_and_abandon_need_operation_id_and_no_bridge(self):
         def no_bridge(*args):
             raise AssertionError("bridge not needed")
-        for action in ("rollback", "abandon"):
+        for action in ("rollback", "abandon", "resolve"):
             with self.assertRaisesRegex(ExecutorError, "operation_unknown"):
                 app.run(options(action=action), supervisor_token=TOKEN, bridge_factory=no_bridge,
                         coordinator_factory=FakeCoordinator)
             result = app.run(options(action=action, operation_id="e" * 32), supervisor_token=TOKEN,
                              bridge_factory=no_bridge, coordinator_factory=FakeCoordinator)
             self.assertEqual(result["operation_id"], "e" * 32)
+            self.assertEqual(FakeCoordinator.calls[-1], (action, "e" * 32, True))
 
     def test_invalid_pin_rejected_before_bridge(self):
         def no_bridge(*args):

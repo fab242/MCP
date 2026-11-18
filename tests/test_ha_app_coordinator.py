@@ -30,6 +30,9 @@ class FakeSupervisor:
         self.fail_post = None          # action whose POST response is lost
         self.job_done = True
         self.job_errors = False
+        self.vanish = False            # Supervisor drops the finished update job: GET /jobs/<id> -> 404
+        self.hide_get = False          # GET /jobs/<id> fails although /jobs/info lists the job
+        self.update_noop = False       # update job ends without changing the version
 
     def _live_version(self):
         text = (self.live / "config.yaml").read_text()
@@ -39,6 +42,16 @@ class FakeSupervisor:
     def finish(self):
         for job in self.jobs.values():
             job["done"] = True
+
+    def dropped(self, job):
+        return self.vanish and job["action"] == "update" and job["done"]
+
+    def apply_finished(self):
+        # Supervisor applies a job's effect when it ends, whether or not anyone asks.
+        for job in self.jobs.values():
+            if job["done"] and not job["applied"]:
+                job["applied"] = True
+                job["effect"]()
 
     def connect(self, host, port, timeout):
         assert (host, port) == ("supervisor", 80)
@@ -50,7 +63,12 @@ class FakeSupervisor:
                 self.body = json.loads(body) if body else None
 
             def getresponse(self):
-                data = server.handle(self.method, self.path, self.body)
+                try:
+                    data = server.handle(self.method, self.path, self.body)
+                except LookupError:
+                    response = io.BytesIO(json.dumps({"result": "error", "message": "x"}).encode())
+                    response.status = 404
+                    return response
                 response = io.BytesIO(json.dumps({"result": "ok", "data": data}).encode())
                 response.status = 200
                 return response
@@ -71,12 +89,20 @@ class FakeSupervisor:
             self.posts.append("reload")
             self.offered = self._live_version()
             return {}
+        if method == "GET" and path == "/jobs/info":
+            self.apply_finished()
+            listed = [job_id for job_id, job in self.jobs.items() if not self.dropped(job)]
+            return {"jobs": [{"uuid": "other", "done": False, "errors": [],
+                              "child_jobs": [{"uuid": job_id, "done": self.jobs[job_id]["done"],
+                                              "errors": [], "child_jobs": []} for job_id in listed]}]}
         if method == "GET" and path.startswith("/jobs/"):
             job_id = path.split("/")[2]
             job = self.jobs[job_id]
             if job["done"] and not job["applied"]:
                 job["applied"] = True
                 job["effect"]()
+            if self.dropped(job) or (self.hide_get and job["action"] == "update"):
+                raise LookupError(job_id)
             return {"uuid": job_id, "done": job["done"], "errors": ["x"] if self.job_errors else [],
                     "child_jobs": [], "reference": job["reference"]}
         if method == "GET" and path.startswith("/backups/") and path.endswith("/info"):
@@ -94,11 +120,12 @@ class FakeSupervisor:
                 version = self.version
                 effect = lambda: self.backups.__setitem__(reference, version)
             elif action == "update":
-                effect = lambda: setattr(self, "version", self.offered)
+                effect = lambda: None if self.update_noop else setattr(self, "version", self.offered)
             else:
                 slug = path.split("/")[2]
                 effect = lambda: setattr(self, "version", self.backups[slug])
-            self.jobs[job_id] = {"done": self.job_done, "applied": False, "effect": effect, "reference": reference}
+            self.jobs[job_id] = {"done": self.job_done, "applied": False, "effect": effect,
+                                 "reference": reference, "action": action}
             if self.fail_post == action:
                 raise TimeoutError("lost")
             return {"job_id": job_id}
@@ -273,6 +300,100 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(back["result"], "ROLLED_BACK")
         self.assertEqual(self.server.posts.count("update"), 1)
         self.assertEqual(self.server.posts.count("restore"), 1)
+
+    # -- resolve: Supervisor dropped the finished update job -------------------------
+    def unknown_update(self, **flags):
+        for key, value in flags.items():
+            setattr(self.server, key, value)
+        result = self.install()
+        self.assertEqual((result["result"], result["reason"], result["phase"]),
+                         ("UNKNOWN", "update_unknown", "RELOADED"))
+        self.assertEqual(self.server.posts.count("update"), 1)
+        return result["operation_id"]
+
+    def test_vanished_successful_update_resolves_to_installed_then_rolls_back(self):
+        operation = self.unknown_update(vanish=True)
+        self.assertEqual(self.server.version, "1.0.14")      # the update did run
+        with self.assertRaisesRegex(ExecutorError, "update_unresolved"):
+            self.coordinator().rollback(operation, approved=True)
+        posts = list(self.server.posts)
+        result = self.coordinator().resolve(operation, approved=True)
+        self.assertEqual((result["result"], result["operation_id"]), ("INSTALLED", operation))
+        self.assertEqual(self.server.posts, posts)            # nothing submitted
+        self.assertEqual(self.coordinator().status()["result"], "IDLE")
+        self.assertEqual(self.coordinator().check(self.candidate, self.archive, self.pin)["result"], "IDENTICAL")
+        self.server.vanish = False
+        back = self.coordinator().rollback(operation, approved=True)
+        self.assertEqual(back["result"], "ROLLED_BACK")
+        self.assertEqual((self.server.version, tree_digest(self.live)), ("1.0.13", self.old_tree))
+        self.assert_no_secret()
+
+    def test_vanished_failed_update_resolves_to_job_failed_then_rolls_back(self):
+        operation = self.unknown_update(vanish=True, update_noop=True)
+        self.assertEqual(self.server.version, "1.0.13")
+        result = self.coordinator().resolve(operation, approved=True)
+        self.assertEqual((result["result"], result["reason"]), ("JOB_FAILED", "update_job_failed"))
+        self.assertEqual(self.coordinator().status()["active"], True)
+        self.server.vanish = False
+        back = self.coordinator().rollback(operation, approved=True)
+        self.assertEqual(back["result"], "ROLLED_BACK")
+        self.assertEqual(tree_digest(self.live), self.old_tree)
+        self.assertEqual(self.server.posts.count("update"), 1)
+
+    def test_resolve_refused_while_supervisor_still_lists_the_job(self):
+        operation = self.unknown_update(hide_get=True)
+        for job in self.server.jobs.values():
+            if job["action"] == "update":
+                job["done"] = False                     # still running, only GET is broken
+        before = (tree_digest(self.live), list(self.server.posts), self.coordinator().status())
+        with self.assertRaisesRegex(ExecutorError, "update_running"):
+            self.coordinator().resolve(operation, approved=True)
+        self.assertEqual((tree_digest(self.live), list(self.server.posts), self.coordinator().status()), before)
+
+    def test_resolve_refused_when_evidence_does_not_match(self):
+        operation = self.unknown_update(vanish=True)
+        (self.live / "app" / "main.py").write_bytes(b"# changed by someone\n")
+        with self.assertRaisesRegex(ExecutorError, "resolve_refused"):
+            self.coordinator().resolve(operation, approved=True)
+        self.server.version = "1.0.99"
+        with self.assertRaisesRegex(ExecutorError, "resolve_refused"):
+            self.coordinator().resolve(operation, approved=True)
+        status = self.coordinator().status()
+        self.assertEqual((status["result"], status["stopped"]), ("RELOADED", "update_unknown"))
+        with self.assertRaisesRegex(ExecutorError, "update_unresolved"):
+            self.coordinator().rollback(operation, approved=True)
+
+    def test_resolve_needs_approval_active_operation_and_confirmed_job(self):
+        with self.assertRaisesRegex(ExecutorError, "approval_required"):
+            self.coordinator().resolve("a" * 32)
+        with self.assertRaisesRegex(ExecutorError, "operation_unknown"):
+            self.coordinator().resolve("a" * 32, approved=True)
+        self.server.fail_post = "update"              # POST answer lost: no job id
+        result = self.install()
+        self.server.fail_post = None
+        with self.assertRaisesRegex(ExecutorError, "resolve_job_unconfirmed"):
+            self.coordinator().resolve(result["operation_id"], approved=True)
+        self.assertEqual(self.server.posts.count("update"), 1)
+
+    def test_resolve_not_applicable_outside_unknown_update(self):
+        result = self.install()
+        self.assertEqual(result["result"], "INSTALLED")
+        with self.assertRaisesRegex(ExecutorError, "operation_not_active"):
+            self.coordinator().resolve(result["operation_id"], approved=True)
+        self.setUp()
+        coordinator = self.coordinator(max_polls=1)
+        self.server.job_done = True
+        original = self.server.handle
+        def update_stays_pending(method, path, body):
+            data = original(method, path, body)
+            if method == "POST" and path.endswith("/update"):
+                self.server.jobs[data["job_id"]]["done"] = False
+            return data
+        with patch.object(self.server, "handle", side_effect=update_stays_pending):
+            pending = self.install(coordinator)
+        self.assertEqual(pending["result"], "PENDING")
+        with self.assertRaisesRegex(ExecutorError, "resolve_not_applicable"):
+            self.coordinator().resolve(pending["operation_id"], approved=True)
 
     def test_crash_after_each_transaction_write_resumes(self):
         for crash_at in range(1, 8):

@@ -2,7 +2,7 @@
 # Not installed by a merge. The owner's pin (or operation id) in the options is the approval.
 # See docs/private-delivery/HA_APP_EXECUTOR.md.
 name: "MCP App Executor"
-version: "0.1.0"
+version: "0.1.1"
 slug: "mcp_app_executor"
 description: "Updates or rolls back the local app sdui-ha to one owner-pinned, bridge-verified release with backup and journal, then exits."
 arch:
@@ -30,7 +30,7 @@ options:
   bridge_url: ""
   bridge_token: ""
 schema:
-  action: "list(check|install|rollback|abandon|status)"
+  action: "list(check|install|rollback|abandon|resolve|status)"
   version: "str"
   source_commit: "str"
   digest: "str"

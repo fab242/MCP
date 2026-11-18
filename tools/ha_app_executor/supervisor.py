@@ -77,6 +77,28 @@ class SupervisorClient:
     def job(self, job_id):
         return self._request("GET", "/jobs/" + identifier(job_id))
 
+    def job_listed(self, job_id):
+        """True while Supervisor still lists the job (or a child job) in /jobs/info.
+
+        Supervisor removes finished jobs, so absence means the job has ended; it does
+        not say how. Malformed listings never count as absence.
+        """
+        identifier(job_id)
+        jobs = self._request("GET", "/jobs/info").get("jobs")
+        if type(jobs) is not list:
+            raise ExecutorError("supervisor_response_invalid")
+        queue, count = list(jobs), 0
+        while queue:
+            item = queue.pop()
+            count += 1
+            if (count > 1000 or type(item) is not dict or type(item.get("uuid")) is not str
+                    or type(item.get("child_jobs")) is not list):
+                raise ExecutorError("supervisor_response_invalid")
+            if item["uuid"] == job_id:
+                return True
+            queue.extend(item["child_jobs"])
+        return False
+
     def core_version(self):
         version = self._request("GET", "/core/info").get("version")
         if type(version) is not str:
@@ -248,6 +270,29 @@ class JournaledSupervisor:
             if not state:
                 return {"result": "IDLE"}
             return self._reconcile(state)
+
+    def settle(self, outcome, *, approved=False):
+        """Owner-approved end of an UNKNOWN job that Supervisor no longer lists.
+
+        The caller decides the outcome from independent evidence about the target and
+        holds the transaction lock; nothing is submitted. Only a confirmed job id
+        (POST answered) can be settled.
+        """
+        if approved is not True:
+            raise ExecutorError("approval_required")
+        if outcome not in TERMINAL_PHASES:
+            raise ExecutorError("resolve_invalid")
+        with self.target.lock(), self.journal.lock():
+            state = self.journal.read()
+            self._check_binding(state)
+            if (not state or state["action"] != "update" or state["phase"] != "UNKNOWN"
+                    or state["job_id"] is None):
+                raise ExecutorError("resolve_not_applicable")
+            state["phase"] = outcome
+            self.journal.write(state)
+            if self.target.read():
+                self.target.write({})
+            return self._result(state)
 
     def _binding(self, state):
         return {"target": SLUG, "operation_id": state["operation_id"],
