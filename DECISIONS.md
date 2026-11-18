@@ -191,3 +191,9 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - Lehren: Fetch für das private Repo braucht im Checkout den Deploy-Key (nicht nur der Push); Artefakt-Download im Browser mit Standard-`fetch` ohne `credentials:'include'`; Zip-Anhänge der Actions-Artefakte haben Data Descriptors (Central Directory lesen).
 
 **Status:** umgesetzt und live belegt; keine Datenschutz-relevanten Inhalte in der Dokumentation.
+
+## U7k-6/U7k-8 – sdui-ha: Basisimage-Pin im Dockerfile und Aktion `resolve` (18.11.2026)
+
+- **Basisimage-Pin:** Der Supervisor prüft `build_from` per regulärem Ausdruck ohne `@`; ein Digest-Pin in `build.yaml` fällt still auf `ghcr.io/home-assistant/base:latest` zurück. Entscheidung: Pins je Architektur als Stufen im Dockerfile (`ARG BUILD_ARCH`, `FROM <pin> AS base-<arch>`, `FROM base-${BUILD_ARCH}`); `build.yaml` bleibt Quelle der Pins für Paketvertrag und Policy, der Paketbau prüft Gleichheit. Auf dem Yellow (aarch64) belegt.
+- **`resolve`:** Der Supervisor entfernt beendete Update-Jobs sofort; der Ausführer bleibt dabei vorsichtig (`UNKNOWN`, kein Wiederholen). Statt das automatisch zu deuten, entscheidet der Eigentümer per `resolve` (Operations-ID als Freigabe). Voraussetzung: bestätigte Job-ID, Job nicht mehr in `/jobs/info`; Belege am Ziel entscheiden Erfolg oder Fehlschlag; es wird nichts an den Supervisor gesendet. Eine spätere automatische Auswertung im `install` bleibt offen und braucht ein eigenes Review.
+
