@@ -41,6 +41,19 @@ class TestGitHubClient(unittest.TestCase):
         self.assertEqual({"repositories":["MCP"],"permissions":{"contents":"read"}},kwargs["json"])
         self.assertFalse(kwargs["allow_redirects"])
 
+    def test_contents_404_means_absent_and_paths_are_fixed(self):
+        self.client.token=lambda _repo:"mock-install-token"
+        self.session.get.return_value=FakeResponse(404)
+        self.assertIsNone(self.client.get_contents("fab242/MCP","/repos/fab242/MCP/contents/ops/jobs/x.json"))
+        self.session.get.return_value=FakeResponse(200,data={"type":"file"},content=b'{"type":"file"}')
+        self.assertEqual({"type":"file"},self.client.get_contents("fab242/MCP","/repos/fab242/MCP/contents/ops/jobs/x.json"))
+        self.session.get.return_value=FakeResponse(500)
+        with self.assertRaises(GitHubError):
+            self.client.get_contents("fab242/MCP","/repos/fab242/MCP/contents/ops/jobs/x.json")
+        for path in ("/repos/fab242/Other/contents/x.json","/repos/fab242/MCP/contents/x.json?ref=dev"):
+            with self.assertRaises(GitHubError):
+                self.client.get_contents("fab242/MCP",path)
+
     def test_rejected_app_token_grant(self):
         self.session.post.return_value=FakeResponse(403)
         with self.assertRaises(GitHubError):

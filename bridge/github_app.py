@@ -78,6 +78,25 @@ class GitHubAppClient:
         finally:
             response.close()
 
+    def get_contents(self, repository, path):
+        """Metadata of one repository file on the default branch; None if it does not exist."""
+        if not path.startswith(f"/repos/{repository}/contents/") or "?" in path:
+            raise GitHubError("Invalid contents path")
+        response = self._api(repository, path, "application/vnd.github+json")
+        try:
+            if response.status_code == 404:
+                return None
+            if response.status_code != 200:
+                raise GitHubError("GitHub contents unavailable")
+            content = response.content
+            if len(content) > 64 * 1024:
+                raise GitHubError("GitHub contents too large")
+            return response.json()
+        except (ValueError, requests.RequestException) as exc:
+            raise GitHubError("Invalid GitHub contents") from exc
+        finally:
+            response.close()
+
     def asset(self, repository, asset_id, maximum_bytes):
         if type(asset_id) is not int or asset_id < 1:
             raise GitHubError("Invalid asset ID")

@@ -38,6 +38,15 @@ class Settings:
     # Operator pins: an owner-approved candidate per project. Never derived from
     # a release; empty means "no candidate approved for planning".
     candidates: dict = field(default_factory=dict)
+    # Optional Git control plane (U8a): repository and directory holding
+    # owner-approved executor jobs. None disables the job route.
+    jobs: "JobsPolicy | None" = None
+
+
+@dataclass(frozen=True)
+class JobsPolicy:
+    repository: str
+    directory: str
 
 
 def protected_file(path: Path) -> bytes:
@@ -77,11 +86,24 @@ def _load_candidates(section, projects):
     return pins
 
 
+_JOB_DIR = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,3}$")
+
+
+def _load_jobs(section):
+    if section is None:
+        return None
+    if (not isinstance(section, dict) or set(section) != {"repository", "directory"}
+            or not isinstance(section["repository"], str) or not REPO.fullmatch(section["repository"])
+            or not isinstance(section["directory"], str) or not _JOB_DIR.fullmatch(section["directory"])):
+        raise ConfigurationError("Invalid [jobs] section")
+    return JobsPolicy(section["repository"], section["directory"])
+
+
 def load_settings(path: str | Path, environ=None) -> Settings:
     env = os.environ if environ is None else environ
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    if not {"bridge", "projects"} <= set(data) or set(data) - {"bridge", "projects", "candidates"}:
-        raise ConfigurationError("Only [bridge], [projects] and optional [candidates] are allowed")
+    if not {"bridge", "projects"} <= set(data) or set(data) - {"bridge", "projects", "candidates", "jobs"}:
+        raise ConfigurationError("Only [bridge], [projects] and optional [candidates]/[jobs] are allowed")
     core = data["bridge"]
     if set(core) - {"app_id", "installation_id", "bind_port", "cache_dir"}:
         raise ConfigurationError("Unknown bridge option")
@@ -107,6 +129,7 @@ def load_settings(path: str | Path, environ=None) -> Settings:
             raise ConfigurationError("Asset must be limited to <=64 MiB")
         projects[key] = ProjectPolicy(key, val["repository"], val["workflow"], val["event"], limit)
     candidates = _load_candidates(data.get("candidates", {}), projects)
+    jobs = _load_jobs(data.get("jobs"))
     for name in ("BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE", "BRIDGE_CLIENTS_FILE"):
         if not env.get(name):
             raise ConfigurationError(name + " is required; no credentials in policy")
@@ -117,5 +140,5 @@ def load_settings(path: str | Path, environ=None) -> Settings:
         app_id=core["app_id"], installation_id=core["installation_id"],
         private_key_file=key_path, clients_file=clients_path,
         cache_dir=Path(core.get("cache_dir", "./.bridge-cache")),
-        projects=projects, bind_port=port, candidates=candidates,
+        projects=projects, bind_port=port, candidates=candidates, jobs=jobs,
     )

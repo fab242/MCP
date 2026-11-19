@@ -71,6 +71,8 @@ class DockerfileContractTests(unittest.TestCase):
         allowed_planner = {"tools.update_planner", "tools.private_update_preflight", "tools.private_release_candidate"}
         self.assertLessEqual(imports("tools/update_planner"), allowed_planner)
         self.assertLessEqual(imports("bridge"), {"tools.private_release_candidate"})
+        # The forwarder shares the bridge image and must stay standard-library only.
+        self.assertEqual(imports("tools/bridge_forwarder"), set())
 
 
 if __name__ == "__main__":
