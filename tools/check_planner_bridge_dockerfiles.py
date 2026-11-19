@@ -25,6 +25,8 @@ SPECS = {
             "bridge",
             "tools/private_release_candidate.py",
             "tools/bridge_forwarder",
+            "tools/ha_apps_store.py",
+            "tools/mcp_operator",
             "schemas/release-manifest-v1.schema.json",
             "requirements-bridge.lock",
         },

@@ -1,7 +1,9 @@
 # mcp-operator – Git als Steuerkanal auf Unraid (U8a, Baustein D)
 
 Ersetzt die Unraid-Terminalblöcke für die `mcp-*`-Dienste. Läuft als eigener Container
-`mcp-operator` (Image aus `deploy/mcp-operator/Dockerfile`).
+`mcp-operator` aus **demselben Image wie die Bridge** (`mcp-release-bridge`, enthält auch den
+Weiterleiter): `docker run --user 0 … python -m tools.mcp_operator`. So genügt eine
+Veröffentlichung für Bridge, Weiterleiter und Betriebsdienst.
 
 ## Was er tut (alle 5 Minuten)
 1. Kopf-Commit von `fab242/MCP` `main` über die GitHub-App lesen (`contents: read`, nur dieses
@@ -26,7 +28,7 @@ Ersetzt die Unraid-Terminalblöcke für die `mcp-*`-Dienste. Läuft als eigener 
   `ghcr.io/fab242`-Images mit Digest, keine Shell, keine anderen Container.
 - Schreibrecht auf `fab242/MCP` wird damit zum Steuerkanal. Ausführer installieren trotzdem nur
   signierte Releases; Container nur mit gepinnten eigenen Images.
-- Läuft als root im Container (Docker-Socket, Besitzer/Rechte von `clients.json` bleiben erhalten).
+- Läuft als root im Container (`--user 0`; Docker-Socket, Besitzer/Rechte von `clients.json` bleiben erhalten). Die Bridge selbst läuft weiter als 10001.
 - Kein Selbst-Update: Das Image von `mcp-operator` selbst ist nicht in der Allowlist.
 
 ## Einmalige Einrichtung (eigene Freigabe, Unraid-Terminal)
