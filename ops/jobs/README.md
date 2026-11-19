@@ -22,6 +22,6 @@ Ausführer führen einen Auftrag mit derselben `job_id` höchstens einmal aus
 | `action` | `check`, `install`, `rollback`, `resolve`, `abandon`, `status` |
 | `version`, `source_commit`, `digest` | Pin des signierten Releases |
 | `target`, `artifact_name` | wie im Release-Manifest |
-| `operation_id` | 32 Hex-Zeichen bei `rollback`/`resolve`/`abandon`, sonst leer |
+| `operation_id` | bei `rollback`/`resolve`/`abandon` 32 Hex-Zeichen (App-Ausführer: Pflicht; Integrations-Rollback: leer), sonst leer |
 
 Keine Geheimnisse in diese Dateien schreiben. Beispiel: `sdui-ha.json.example`.

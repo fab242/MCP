@@ -76,10 +76,10 @@ def validate_job(doc, project: str) -> dict:
     if (not _VERSION.fullmatch(doc["version"]) or not _COMMIT.fullmatch(doc["source_commit"])
             or not _DIGEST.fullmatch(doc["digest"])):
         raise JobRejected("job pin")
-    if doc["action"] in OPERATION_ACTIONS:
-        if not _OPERATION.fullmatch(doc["operation_id"]):
-            raise JobRejected("job operation")
-    elif doc["operation_id"] != "":
+    # Operation actions may name a transaction (the app executor requires it, the
+    # integration executor's rollback has none); other actions leave it empty.
+    if doc["operation_id"] != "" and (doc["action"] not in OPERATION_ACTIONS
+                                      or not _OPERATION.fullmatch(doc["operation_id"])):
         raise JobRejected("job operation")
     return dict(doc)
 

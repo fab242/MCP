@@ -57,11 +57,12 @@ class ParseTests(unittest.TestCase):
             with self.assertRaises(JobRejected, msg=change):
                 validate_job(job(**change), "sdui-ha")
 
-    def test_operation_actions_need_an_operation_id(self):
+    def test_operation_id_only_on_operation_actions(self):
         for action in ("rollback", "resolve", "abandon"):
-            with self.assertRaises(JobRejected):
-                validate_job(job(action=action), "sdui-ha")
+            self.assertEqual(action, validate_job(job(action=action), "sdui-ha")["action"])
             self.assertEqual(action, validate_job(job(action=action, operation_id=OPERATION), "sdui-ha")["action"])
+            with self.assertRaises(JobRejected):
+                validate_job(job(action=action, operation_id="xyz"), "sdui-ha")
 
     def test_duplicate_keys_constants_size_and_encoding(self):
         raw = encoded(job())[:-1] + b', "action": "rollback"}'
