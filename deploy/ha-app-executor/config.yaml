@@ -1,8 +1,9 @@
 # Local Home Assistant app: one-shot executor for the app target sdui-ha (U7k-3b).
-# Not installed by a merge. The owner's pin (or operation id) in the options is the approval.
+# Not installed by a merge. Default action auto (U8a): the merged job file ops/jobs/sdui-ha.json
+# is the approval; manual actions keep the owner's pin (or operation id) in the options as approval.
 # See docs/private-delivery/HA_APP_EXECUTOR.md.
 name: "MCP App Executor"
-version: "0.1.1"
+version: "0.2.0"
 slug: "mcp_app_executor"
 description: "Updates or rolls back the local app sdui-ha to one owner-pinned, bridge-verified release with backup and journal, then exits."
 arch:
@@ -22,7 +23,7 @@ map:
     read_only: false
     path: /addons
 options:
-  action: "check"
+  action: "auto"
   version: ""
   source_commit: ""
   digest: ""
@@ -30,7 +31,7 @@ options:
   bridge_url: ""
   bridge_token: ""
 schema:
-  action: "list(check|install|rollback|abandon|resolve|status)"
+  action: "list(auto|check|install|rollback|abandon|resolve|status)"
   version: "str"
   source_commit: "str"
   digest: "str"

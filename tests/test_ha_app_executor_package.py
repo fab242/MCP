@@ -89,7 +89,7 @@ class PackageTests(unittest.TestCase):
                      "host_network: false", "hassio_api: true", "hassio_role: manager",
                      "homeassistant_api: false", "auth_api: false", "ingress: false",
                      'bridge_token: "password"',
-                     'action: "list(check|install|rollback|abandon|resolve|status)"'):
+                     'action: "list(auto|check|install|rollback|abandon|resolve|status)"', 'action: "auto"'):
             self.assertIn(line, text)
         self.assertEqual(re.findall(r"- type: (\S+)", text), ["addons"])
         keys = set(re.findall(r"(?m)^\s*([a-z_]+):", text))
