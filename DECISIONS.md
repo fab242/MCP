@@ -197,3 +197,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 - **Basisimage-Pin:** Der Supervisor prüft `build_from` per regulärem Ausdruck ohne `@`; ein Digest-Pin in `build.yaml` fällt still auf `ghcr.io/home-assistant/base:latest` zurück. Entscheidung: Pins je Architektur als Stufen im Dockerfile (`ARG BUILD_ARCH`, `FROM <pin> AS base-<arch>`, `FROM base-${BUILD_ARCH}`); `build.yaml` bleibt Quelle der Pins für Paketvertrag und Policy, der Paketbau prüft Gleichheit. Auf dem Yellow (aarch64) belegt.
 - **`resolve`:** Der Supervisor entfernt beendete Update-Jobs sofort; der Ausführer bleibt dabei vorsichtig (`UNKNOWN`, kein Wiederholen). Statt das automatisch zu deuten, entscheidet der Eigentümer per `resolve` (Operations-ID als Freigabe). Voraussetzung: bestätigte Job-ID, Job nicht mehr in `/jobs/info`; Belege am Ziel entscheiden Erfolg oder Fehlschlag; es wird nichts an den Supervisor gesendet. Eine spätere automatische Auswertung im `install` bleibt offen und braucht ein eigenes Review.
 
+## U7m – spotify-flex-flow-card: Übergangsweg über GitHub Actions (19.11.2026)
+
+- **Entscheidung:** Die Flow-Card wird vorerst über den manuellen Workflow `private-ha-deploy.yml` im Karten-Repo ausgeliefert (nur `workflow_dispatch` auf `main`, Environment `ha-production` mit Branch-Regel `main`, unveränderliche Release-Dateien unter `/local/spotify-flex-flow-card/releases/<sha>.js`, Rollback über das Eingabefeld `revision`). Das ist eine **Übergangslösung**; das Ziel aus U5, die Auslieferung über Bridge und Ausführer abzulösen, bleibt bestehen.
+- **Tailscale-Föderation:** GitHub sendet den OIDC-Subject inzwischen mit IDs (`repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`). Die Trust credential muss genau diese Form enthalten; die Form ohne IDs wird beim Token-Tausch mit 403 abgelehnt. Scope nur „Auth Keys (Write)“ mit einem Tag (`tag:ha-card-deploy`), nicht „All“.
+- **Status:** live belegt (Erstdeployment, Rollback, Rückkehr).
+
+## U7l – Lehre: keine schreibenden HA-MCP-Aufrufe zur Zustandsabfrage (19.11.2026)
+
+- Ein schreibender HA-MCP-Aufruf mit ungültiger Aktion gab in seiner Fehlermeldung alle App-Optionen einschließlich Token im Klartext aus. Folge: erneute Rotation des betroffenen Bridge-Tokens.
+- **Entscheidung:** App-Zustände nur über lesende Werkzeuge prüfen; Optionen von Apps mit Geheimnissen nie über Schreib- oder Diagnoseaufrufe abfragen, deren Ausgabe Optionen enthalten kann.
