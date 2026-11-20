@@ -1,0 +1,12 @@
+{
+  "job_schema": 1,
+  "job_id": "delivery-0-13-3-check",
+  "project_id": "Delivery",
+  "action": "check",
+  "version": "0.13.3",
+  "source_commit": "6c54cbd1008615d7ffabbb20d5117c34f0bf46b2",
+  "digest": "sha256:e0deb0b0665579651a1b286b819518d56922b9743d97d1449e23a8d87342cabf",
+  "target": "ha_integration",
+  "artifact_name": "delivery-0.13.3.zip",
+  "operation_id": ""
+}

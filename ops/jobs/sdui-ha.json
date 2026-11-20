@@ -1,0 +1,12 @@
+{
+  "job_schema": 1,
+  "job_id": "sdui-ha-1-0-15-check",
+  "project_id": "sdui-ha",
+  "action": "check",
+  "version": "1.0.15",
+  "source_commit": "c79f33cc1fa1a23cfa4779ec94af4cbf27daea70",
+  "digest": "sha256:2b83218239d5bc36ef00be5cce066c9ea31e0f2ed59b113110009f57236b1619",
+  "target": "ha_app",
+  "artifact_name": "sdui-ha-1.0.15.zip",
+  "operation_id": ""
+}
