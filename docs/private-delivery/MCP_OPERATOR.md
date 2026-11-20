@@ -31,9 +31,33 @@ Veröffentlichung für Bridge, Weiterleiter und Betriebsdienst.
 - Läuft als root im Container (`--user 0`; Docker-Socket, Besitzer/Rechte von `clients.json` bleiben erhalten). Die Bridge selbst läuft weiter als 10001.
 - Kein Selbst-Update: Das Image von `mcp-operator` selbst ist nicht in der Allowlist.
 
-## Einmalige Einrichtung (eigene Freigabe, Unraid-Terminal)
-Bridge-Image mit Baustein A veröffentlichen, dann in **einem** Block: Bridge auf neues Image,
-`[jobs]` in die Bridge-Policy, Weiterleiter aus dem Bridge-Image, `mcp-operator` starten mit
-Mounts: Docker-Socket, GitHub-App-Schlüssel (nur lesen), `clients.json` (lesen/schreiben),
-`/data`, optional Docker-Login-Datei (nur lesen) für private ghcr-Images. Der vollständige Block
-wird zur Live-Freigabe bereitgestellt.
+## Einmalige Einrichtung: `bootstrap` (U8b)
+Ein einziger Einmal-Container aus dem **neuen** Bridge-Image übernimmt die Umstellung
+(`tools/mcp_operator/bootstrap.py`):
+
+1. Vorprüfung ohne Änderung: Bridge, Weiterleiter, Planer laufen; `mcp-operator` existiert nicht;
+   neues Image liegt lokal vor; Dateipfade der Bridge werden aus ihren eigenen Mounts abgeleitet und
+   müssen direkt im Geheimnis-Ordner liegen.
+2. `[jobs]` an die Bridge-Policy anhängen (Sicherung `*.bak-u8b-<zeit>`, Besitzer/Rechte bleiben).
+3. Bridge mit neuem Image neu erstellen (sonst 1:1), Weiterleiter aus dem Bridge-Image (ohne
+   Quell-Bind, `python -m tools.bridge_forwarder`, gleiche Härtung und Env), Planer gegen die neue Bridge.
+4. Prüfung: Weiterleiter beantwortet `GET /v1/projects/Delivery/job` ohne Token mit 401 (der alte
+   kannte die Route nicht → 404).
+5. `mcp-operator` anlegen und starten (root, nur `CHOWN`/`DAC_OVERRIDE`/`FOWNER`, read-only Root-FS,
+   tmpfs `/tmp`, no-new-privileges, pids 64, 256 MiB, Port nur auf der LAN-Adresse der Bridge `:8767`,
+   Mounts: Docker-Socket, Geheimnis-Ordner als `/secure`, `/data`, optional Docker-Login ro);
+   warten, bis `/ha-apps.git/info/refs` antwortet.
+6. Jeder Fehler → alter Stand zurück (Container unter alten Namen, alte Policy). Bei Erfolg bleiben die
+   alten Container gestoppt als `*-prev` (Rückweg) und es wird eine JSON-Zeile ohne Geheimnisse ausgegeben.
+
+Aufruf (Unraid-Terminal, nach `docker pull` des neuen Images; Werte stehen in der Live-Anleitung):
+
+```
+docker run --rm --network bridge \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /mnt/disk1/secure/mcp-release-bridge:/mnt/disk1/secure/mcp-release-bridge \
+  -v /mnt/user/appdata/mcp-operator:/mnt/user/appdata/mcp-operator \
+  -v /root/.docker:/root/.docker:ro \
+  --user 0 ghcr.io/fab242/mcp-release-bridge@sha256:<neu> \
+  python -m tools.mcp_operator bootstrap --image ghcr.io/fab242/mcp-release-bridge@sha256:<neu>
+```
