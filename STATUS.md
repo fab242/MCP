@@ -1,6 +1,14 @@
 # MCP – Status
 
-## Aktueller verifizierter Stand (13.11.2026, ergänzt 19.11.2026)
+## Aktueller verifizierter Stand (13.11.2026, ergänzt 20.11.2026)
+
+- **20.11.2026 – U8 „Kein Kopieren mehr“, Abschluss (belegt in HA, Unraid und GitHub):**
+  - **S2′ Bridge-Image/Betriebsdienst:** Neues Bridge-Image (Digest `sha256:87c30b62…d72f`) einmal über das GHCR-Gate privat veröffentlicht (PR #90); `mcp-operator` aktualisierte sich per `ops/unraid/state.json` selbst. Jobs laufen über Git (`ops/jobs/<projekt>.json`, Merge = Freigabe), Unraid-Zustand über `ops/unraid/state.json` (je `apply_id` einmal).
+  - **S3 Release-Pipeline ha-spotify-flex-app:** Deploy-Key, Rulesets `release-tags` und `main-protection`, Tag `v1.17.6`, signiertes Release (öffentlicher Sigstore-Eintrag mit gesonderter Zustimmung), Quellcommit `eb7f7cb`.
+  - **S4/S5 Spotify Flex 1.17.4 → 1.17.6** über Bridge und HA-App-Ausführer (PRs #91–#97): `check`, `install`, `resolve`, Rollback-Probe auf 1.17.4 und erneute Installation; nach HA-Neustart läuft 1.17.6, Wiedergabe, HomePods und Liedtext bestätigt. sdui-ha blieb in allen Läufen `IDENTICAL` (1.0.15). Neue Projekte brauchen nur einen Auftrags-PR (`ops/jobs/`) und einen Klick.
+  - **U8g App-Ausführer 0.3.1 (PR #98):** Ein vom Supervisor entfernter Update-Job wird nur dann selbst als Erfolg abgeschlossen, wenn alles eindeutig ist (Job-ID bestätigt und nicht mehr gelistet, Version = Pin, App `started`, Live-Ordner = Paket); nie automatisch `JOB_FAILED`. Damit entfällt das zusätzliche `resolve` im Normalfall. **Praxisbeweis steht noch aus** (nächstes App-Update).
+  - **U8h Aufräumen:** Neuer ghcr-Lese-PAT `unraid-ghcr-read` (nur `read:packages`, gültig bis 20.11.2027), alte PATs gelöscht; alte lokale HA-Ausführer-Apps `local_mcp_*` samt Quellordnern entfernt (aktiv: `f2bde8cb_mcp_app_executor` 0.3.1 und `f2bde8cb_mcp_update_executor` 0.3.0); Unraid-Arbeitsreste und die Container `mcp-release-bridge-prev` und `mcp-update-planner-prev` entfernt (`mcp-operator-prev` und `mcp-bridge-forwarder-prev` bleiben als Rückweg); in ha-spotify-flex-app die überholten PRs #12, #7 und #3 geschlossen.
+  - **Dieser Eintrag überholt** die Hinweise in den Beschreibungen zu U7k/Pilot 18.11. (Update-Jobs gehen verloren, auf `install` folgt immer `resolve`): `resolve` bleibt als Notweg, ist im Normalfall aber nicht mehr nötig.
 
 - **19.11.2026 – Zugänge, Flow-Card, Aufräumen:**
   - **U7k-9 sdui-ha:** HA-Langzeittoken und App-Zugänge rotiert, App über die HA-Oberfläche gestartet und in Betrieb.
