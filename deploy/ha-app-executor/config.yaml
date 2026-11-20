@@ -4,7 +4,7 @@
 # manual actions keep the owner's pin (or operation id) and the target in the options as approval.
 # See docs/private-delivery/HA_APP_EXECUTOR.md.
 name: "MCP App Executor"
-version: "0.3.0"
+version: "0.3.1"
 slug: "mcp_app_executor"
 description: "Updates or rolls back the local apps sdui-ha and Spotify Flex to one owner-pinned, bridge-verified release with backup and journal, then exits."
 arch:
