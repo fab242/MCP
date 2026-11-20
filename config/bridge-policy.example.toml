@@ -16,3 +16,8 @@ max_asset_bytes = 67108864
 # Client credentials must live in a separate protected JSON file:
 # [{"sha256":"<sha256-of-high-entropy-client-token>","projects":["spotify-flex-flow-card"]}]
 # Never use this example's placeholder values for production.
+
+# Optional (U8a): owner-approved executor jobs from Git. Merging ops/jobs/<project>.json is the approval.
+# [jobs]
+# repository = "fab242/MCP"
+# directory = "ops/jobs"

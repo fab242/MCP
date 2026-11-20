@@ -83,6 +83,22 @@ class ForwarderTests(unittest.TestCase):
             self.assertLessEqual(set(sent), {"authorization", "host", "user-agent",
                                              "accept-encoding", "connection"})
 
+    def test_forwards_the_job_route_as_json_and_passes_conflicts_through(self):
+        def routes(path):
+            if path.endswith("/job"):
+                return 200, "application/json", b'{"job":{}}', {}
+            return default_routes(path)
+        self.start(routes)
+        status, body, headers = self.call("/v1/projects/Delivery/job")
+        self.assertEqual((status, body, headers["Content-Type"]), (200, b'{"job":{}}', "application/json"))
+        self.assertEqual(self.call("/v1/projects/Other/job")[0], 404)
+
+    def test_job_route_rejects_binary_and_maps_409(self):
+        self.start(lambda path: (200, "application/octet-stream", b"x", {}))
+        self.assertEqual(self.call("/v1/projects/Delivery/job")[0], 502)
+        self.start(lambda path: (409, "application/json", b'{"error":"job_invalid"}', {}))
+        self.assertEqual(self.call("/v1/projects/Delivery/job")[0], 409)
+
     def test_connection_cap_drops_excess_clients_and_recovers(self):
         import socket
         self.start()

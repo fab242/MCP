@@ -1,12 +1,13 @@
-"""Forward exactly two read-only bridge routes for an allowlisted project set.
+"""Forward exactly three read-only bridge routes for an allowlisted project set.
 
 The release bridge binds to 127.0.0.1 only. This process runs in the bridge's
-network namespace and offers ``GET .../candidate`` and ``GET .../artifact`` on
-a LAN port so that the Home Assistant executor can pull a verified asset.
+network namespace and offers ``GET .../candidate``, ``GET .../job`` (owner-approved
+job from Git, U8a) and ``GET .../artifact`` on a LAN port so that the Home
+Assistant executor can pull a verified asset.
 
 * Upstream is the fixed constant ``http://127.0.0.1:<port>``; nothing a client
   sends can change it. No proxies, no redirects.
-* Only GET, only the two routes, only projects in FORWARDER_PROJECTS.
+* Only GET, only the three routes, only projects in FORWARDER_PROJECTS.
 * A syntactically valid bearer is required before anything is forwarded; the
   bridge itself decides whether that bearer is allowed.
 * Bounded sizes, bounded concurrency, no query strings, ``no-store`` replies.
@@ -30,7 +31,7 @@ MAX_BODY = 8 * 1024 * 1024  # the executor accepts no larger archive
 MAX_CONCURRENT = 4
 MAX_CONNECTIONS = 16
 ROUTE = re.compile(r"/v1/projects/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/"
-                   r"(candidate|releases/[0-9]+\.[0-9]+\.[0-9]+/artifact)\Z")
+                   r"(candidate|job|releases/[0-9]+\.[0-9]+\.[0-9]+/artifact)\Z")
 BEARER = re.compile(r"Bearer [A-Za-z0-9._~+/=-]{20,512}\Z")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
@@ -114,7 +115,7 @@ def build_server(config: dict, *, host: str = "0.0.0.0", opener=None, log=_log):
             match = ROUTE.fullmatch(self.path) if len(self.path) <= 200 else None
             if match is None or match.group(1) not in config["projects"]:
                 return self._reply(404, b'{"error":"not_found"}')
-            self._kind = "candidate" if match.group(2) == "candidate" else "artifact"
+            self._kind = match.group(2) if match.group(2) in ("candidate", "job") else "artifact"
             authorization = self.headers.get("Authorization", "")
             if not BEARER.fullmatch(authorization):
                 return self._reply(401, b'{"error":"unauthorized"}')
@@ -129,13 +130,13 @@ def build_server(config: dict, *, host: str = "0.0.0.0", opener=None, log=_log):
                         kind = response.headers.get_content_type()
                         body = response.read(MAX_BODY + 1)
                 except HTTPError as exc:
-                    code = exc.code if exc.code in (403, 404) else 502
+                    code = exc.code if exc.code in (403, 404, 409) else 502
                     return self._reply(code, b'{"error":"upstream_refused"}')
                 except (URLError, OSError, ValueError):
                     return self._reply(502, b'{"error":"upstream_unavailable"}')
                 if status != 200 or len(body) > MAX_BODY:
                     return self._reply(502, b'{"error":"upstream_unavailable"}')
-                expected = "application/json" if self._kind == "candidate" else "application/octet-stream"
+                expected = "application/octet-stream" if self._kind == "artifact" else "application/json"
                 if kind != expected:
                     return self._reply(502, b'{"error":"upstream_unavailable"}')
                 return self._reply(200, body, expected)

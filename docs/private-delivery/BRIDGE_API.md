@@ -22,7 +22,17 @@ The candidate is projected from the **operator pin** in the bridge policy file (
 
 The result is planning data only. It is not an approval, not an attestation and not installation authority. Discovery of newer releases stays with `/releases`.
 
-All four operations are read-only. Unsupported write methods return 405, invalid project/auth returns 403/404, upstream/sigstore failure returns 502. Metadata responses carry `Cache-Control: no-store`.
+## GET /v1/projects/{project_id}/job
+
+Requires same scoped authorization; only active if the policy file has a `[jobs]` section (`repository`, `directory`), otherwise 404 `jobs_disabled`. Reads `<directory>/<project_id>.json` from the default branch of that repository through the GitHub App (`contents: read`). **Merging that file is the owner's approval** (U8a, see `ops/jobs/README.md`).
+
+- No file: 404 `no_job`. Invalid file (schema, size, duplicate keys): 409 `job_invalid`.
+- `check`/`install`: the candidate is resolved through the same tag + Sigstore path as `/candidate`, with a pin built from the job (repository from `[projects]`). If the operator still keeps a TOML pin for the project and it differs: 409 `job_pin_conflict`. Returns `{"job":{...},"candidate":{...}}`.
+- `rollback`/`resolve`/`abandon`/`status`: returns `{"job":{...},"candidate":null}`; nothing is resolved.
+
+A job can only point at another signed release of the same project. It is still not installation authority by itself; executors verify pin, digest and package again.
+
+All five operations are read-only. Unsupported write methods return 405, invalid project/auth returns 403/404, upstream/sigstore failure returns 502. Metadata responses carry `Cache-Control: no-store`.
 
 ## Publication contract
 

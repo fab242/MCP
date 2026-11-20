@@ -24,6 +24,7 @@ SPECS = {
         "copies": {
             "bridge",
             "tools/private_release_candidate.py",
+            "tools/bridge_forwarder",
             "schemas/release-manifest-v1.schema.json",
             "requirements-bridge.lock",
         },
