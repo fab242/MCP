@@ -207,3 +207,13 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 
 - Ein schreibender HA-MCP-Aufruf mit ungültiger Aktion gab in seiner Fehlermeldung alle App-Optionen einschließlich Token im Klartext aus. Folge: erneute Rotation des betroffenen Bridge-Tokens.
 - **Entscheidung:** App-Zustände nur über lesende Werkzeuge prüfen; Optionen von Apps mit Geheimnissen nie über Schreib- oder Diagnoseaufrufe abfragen, deren Ausgabe Optionen enthalten kann.
+
+## U8g – App-Ausführer schließt `update_unknown` selbst ab (20.11.2026)
+
+- **Anlass:** Beim Spotify-Flex-Update entfernt der Supervisor den beendeten Update-Job nach dem langen Neubau; jedes `install` endete mit `UNKNOWN`/`update_unknown` und brauchte einen manuellen `resolve`-Auftrag.
+- **Entscheidung:** Der Ausführer (Version 0.3.1) wertet diesen Fall selbst als Erfolg, aber nur bei eindeutigem Beleg: Job-ID bestätigt und nicht mehr gelistet, installierte Version = Pin, App `started`, Live-Ordner = Paket (Verzeichnis-Digest). Im Zweifel bleibt es bei `UNKNOWN` und dem manuellen `resolve` (Operations-ID als Freigabe). Nie automatisch `JOB_FAILED`.
+- **Status:** Code, 35 Ausführer-Tests und Doku (`docs/private-delivery/HA_APP_EXECUTOR.md`) gemergt (PR #98), Ausführer 0.3.1 in HA installiert. Der Praxisbeweis am echten Update steht noch aus.
+
+## U8 – Lehre: Terminal-Blöcke (20.11.2026)
+
+- Befehlsblöcke für interaktive Terminals werden ohne `set -e` geschrieben (beendet sonst die Shell mit Fehlerstatus), und jeder Block nennt das Terminal (HA oder Unraid). Ein versehentlich im HA-Terminal ausgeführtes `docker image prune -f` löschte nur ungenutzte Basis-Images (122 MB, harmlos).
