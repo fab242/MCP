@@ -674,7 +674,7 @@ class PackageTests(unittest.TestCase):
         text = self.read("deploy", "ha-executor", "config.yaml")
         for line in ("startup: once", "boot: manual", "host_network: false", "hassio_api: false",
                      "homeassistant_api: false", '  project: "list(Delivery|spotify-flex)"',
-                     '  action: "list(check|install|rollback)"', '  bridge_token: "password"'):
+                     '  action: "list(auto|check|install|rollback)"', '  action: "auto"', '  bridge_token: "password"'):
             self.assertIn(line + "\n", text)
         self.assertEqual(text.count("- type:"), 1)
         self.assertIn("  - type: homeassistant_config\n    read_only: false\n    path: /config\n", text)

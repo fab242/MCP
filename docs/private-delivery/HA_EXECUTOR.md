@@ -99,3 +99,18 @@ Abbruch mitten im Tausch und zwischen den Umbenennungen, Symlinks (auch in Stagi
 Sicherungen), manipulierte Zustandsdatei, Rücknahme, Redirects, Übergrößen, Verbindungsgrenze.
 Ein unabhängiges Review (11.11.2026) ist eingearbeitet. Nicht belegt: echter Lauf in Home Assistant, Verhalten des Supervisors beim Bauen
 und Einbinden, Weg über das LAN.
+
+## Automatikmodus (U8a, Baustein B)
+
+Standardaktion ist `auto`. Der Ausführer holt den freigegebenen Auftrag über den Weiterleiter
+(`GET /v1/projects/<projekt>/job`, Quelle `ops/jobs/<projekt>.json` in `fab242/MCP`; **der Merge ist
+die Freigabe**) und führt ihn aus. Die Optionen ändern sich pro Lauf nicht mehr; gestartet wird die
+App per HA-Werkzeug (`ha_manage_app` → `start`), das Ergebnis steht als eine JSON-Zeile im Protokoll.
+
+- Ein Auftrag mit Seiteneffekt (`install`, `rollback`, `resolve`, `abandon`) läuft je `job_id`
+  höchstens einmal (`/data/jobs_done.json`); `check`/`status` dürfen wiederholt laufen. Ein `PENDING`
+  wird nicht verbucht, der nächste Start setzt dieselbe Transaktion fort.
+- `bridge_token` leer: Der Ausführer erzeugt einmalig ein eigenes Token in `/data/bridge_token` (0600)
+  und gibt nur dessen SHA-256 als `bridge_client_sha256` aus. Genau dieser Wert gehört in die
+  Client-Liste der Bridge – kein Geheimnis verlässt Home Assistant.
+- Die manuellen Aktionen bleiben als Rückfallebene unverändert.

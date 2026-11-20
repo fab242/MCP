@@ -74,6 +74,34 @@ class BridgeClient:
             raise ExecutorError("bridge_unavailable")
         return doc["candidate"]
 
+    def job(self, project: str):
+        """Owner-approved job (U8a) as (job, candidate or None); None if there is no job."""
+        if type(project) is not str or not _PROJECT.fullmatch(project):
+            raise ExecutorError("invalid_pin")
+        request = Request(self._base + "/v1/projects/%s/job" % project, method="GET",
+                          headers={"Authorization": "Bearer " + self._token})
+        try:
+            with self._opener.open(request, timeout=self._timeout) as response:
+                if response.status != 200:
+                    raise ExecutorError("bridge_unavailable")
+                data = response.read(MAX_JSON + 1)
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise ExecutorError({403: "bridge_forbidden", 409: "job_invalid"}.get(exc.code, "bridge_unavailable")) from None
+        except (URLError, OSError, ValueError, http.client.HTTPException):
+            raise ExecutorError("bridge_unavailable") from None
+        if len(data) > MAX_JSON:
+            raise ExecutorError("bridge_response_too_large")
+        try:
+            doc = json.loads(data)
+        except (ValueError, RecursionError):
+            raise ExecutorError("bridge_unavailable") from None
+        if (type(doc) is not dict or set(doc) != {"job", "candidate"} or type(doc["job"]) is not dict
+                or (doc["candidate"] is not None and type(doc["candidate"]) is not dict)):
+            raise ExecutorError("bridge_unavailable")
+        return doc["job"], doc["candidate"]
+
     def artifact(self, project: str, version: str) -> bytes:
         if (type(project) is not str or not _PROJECT.fullmatch(project)
                 or type(version) is not str or not _VERSION.fullmatch(version)):
