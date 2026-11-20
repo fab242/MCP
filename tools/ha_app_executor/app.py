@@ -60,7 +60,15 @@ def bridge_credentials(options, data_dir):
 
 def run_auto(options, coordinator, bridge_factory, data_dir):
     token, extra = bridge_credentials(options, data_dir)
-    bridge = bridge_factory(options["bridge_url"], token)
+    try:
+        return _run_job(options, coordinator, bridge_factory(options["bridge_url"], token), data_dir, extra)
+    except ExecutorError as exc:
+        # Keep the fingerprint in the output: a not-yet-registered client is refused by
+        # the bridge, and the owner needs exactly this hash to register it.
+        return dict(extra, result="FAILED", reason=exc.code)
+
+
+def _run_job(options, coordinator, bridge, data_dir, extra):
     found = bridge.job(PROJECT)
     if found is None:
         return dict(extra, result="NO_JOB")

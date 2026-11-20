@@ -204,8 +204,28 @@ class AppAutoTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, "bridge_token")))
         for bad in ((job(project="Delivery"), {}), (job(), None), (dict(job(), extra=1), {}),
                     (job(action="rollback", job_id="job-sdui-noop"), None)):
-            with self.assertRaises(ExecutorError):
-                self.run_app(bad)
+            result = self.run_app(bad)
+            self.assertEqual("FAILED", result["result"])
+            self.assertTrue(result["reason"])
+        self.assertEqual([], FakeCoordinator.calls)
+
+    def test_refused_client_still_reports_its_fingerprint(self):
+        class Refusing(FakeBridge):
+            def job(self, project):
+                raise ExecutorError("bridge_forbidden")
+        options_path = os.path.join(self.data, "options.json")
+        with open(options_path, "w") as handle:
+            json.dump(app_options(), handle)
+        output = io.StringIO()
+        env = {"EXECUTOR_OPTIONS_FILE": options_path, "SUPERVISOR_TOKEN": "s" * 40, "EXECUTOR_DATA_DIR": self.data}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
+                mock.patch.object(app, "Coordinator", FakeCoordinator), mock.patch.object(app, "BridgeClient", Refusing):
+            self.assertEqual(1, app.main())
+        line = json.loads(output.getvalue())
+        token, fingerprint = self_token(self.data)
+        self.assertNotIn(token, output.getvalue())
+        self.assertEqual((line["result"], line["reason"], line["bridge_client_sha256"]),
+                         ("FAILED", "bridge_forbidden", fingerprint))
         self.assertEqual([], FakeCoordinator.calls)
 
     def test_main_prints_fingerprint_never_the_token(self):

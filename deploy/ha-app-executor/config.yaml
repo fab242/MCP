@@ -3,7 +3,7 @@
 # is the approval; manual actions keep the owner's pin (or operation id) in the options as approval.
 # See docs/private-delivery/HA_APP_EXECUTOR.md.
 name: "MCP App Executor"
-version: "0.2.0"
+version: "0.2.1"
 slug: "mcp_app_executor"
 description: "Updates or rolls back the local app sdui-ha to one owner-pinned, bridge-verified release with backup and journal, then exits."
 arch:
