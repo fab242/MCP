@@ -1,4 +1,4 @@
-# Offline HA-App-Ausführer: sdui-ha
+# HA-App-Ausführer: sdui-ha und Spotify Flex
 
 ## Status und Freigabegrenze
 
@@ -411,3 +411,31 @@ App per HA-Werkzeug (`ha_manage_app` → `start`), das Ergebnis steht als eine J
   und gibt nur dessen SHA-256 als `bridge_client_sha256` aus. Genau dieser Wert gehört in die
   Client-Liste der Bridge – kein Geheimnis verlässt Home Assistant.
 - Die manuellen Aktionen bleiben als Rückfallebene unverändert.
+
+## Ziele (U8e, Version 0.3.0)
+
+Der Ausführer bedient feste Ziele aus `tools/ha_app_executor/targets.py`; ein Lauf wechselt mit
+`targets.use(name)` alle Ziel-Einstellungen (Projekt, Repo, Slug, Live-Ordner, Suchwurzel,
+Paketvertrag, Policy, Journalverzeichnisse, Sicherungsname, Wartezeit) und stellt sie danach zurück.
+
+| | `sdui-ha` | `ha-spotify-flex-app` |
+|---|---|---|
+| Quelle | `fab242/SDUI` | `fab242/ha-spotify-flex-app` |
+| Supervisor-Slug | `local_sdui_ha` | `local_spotify_flex` |
+| Live-Ordner | `/addons/local/sdui_ha` | `/addons/spotify_flex` |
+| Suchwurzel für doppelte Slugs | `/addons` | `/addons` |
+| Paket | `config.yaml`, `build.yaml`, `Dockerfile`, `bootstrap.py`, `app/**/*.py` | ganzer App-Ordner, max. 8 Pfadteile, ohne `__pycache__`/`*.bak*`; Pflicht: `config.yaml`, `build.yaml`, `Dockerfile`, `rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script`, `rootfs/opt/flex/flex/server.py` |
+| Journale | `/data/ops`, `/data/sdui-ha-target` (unverändert) | `/data/ops-ha-spotify-flex-app`, `/data/ha-spotify-flex-app-target` |
+| Wartezeit Update | 60 min | 120 min (Build OwnTone/go-librespot), Rest über `resolve` |
+| Policy | sdui-ha 1.0.15 | Spotify Flex 1.17.6 (Prüfkopie `tests/fixtures/spotify_flex_1_17_6/`) |
+
+Die Policy pinnt `config.yaml` (ohne Version), `build.yaml` und `Dockerfile` byte- bzw. inhaltsgenau.
+Ändert ein Release eine dieser Dateien (z. B. neue Option), braucht der Ausführer vorher eine neue Policy (PR).
+
+- **Automatik:** `auto` geht alle Ziele in fester Reihenfolge durch; Projekte, die die Bridge für diesen
+  Client ablehnt, werden übersprungen. Ausgabe: `result` (`AUTO_DONE`, `NO_JOB`, `PENDING`, `FAILED`) und
+  `jobs` mit je einem Eintrag (`project`, `result`, `job_id`, …) pro Ziel mit Auftrag. Lehnt die Bridge alle
+  Ziele ab, lautet das Ergebnis `FAILED`/`bridge_forbidden` mit `bridge_client_sha256` (zum Freischalten).
+- **Manuell:** neue Option `target` (Standard `sdui-ha`) wählt das Ziel für `check`/`install`/`rollback`/…
+- Nach Installation oder Rücknahme von Spotify Flex ist ein HA-Neustart nötig (die App kopiert ihre
+  Integration); das ist nicht Teil des Ausführers und braucht eine eigene Freigabe.

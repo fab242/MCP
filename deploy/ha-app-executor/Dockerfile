@@ -1,4 +1,4 @@
-# One-shot HA app executor for sdui-ha. Standard library only: no pip, no network at
+# One-shot HA app executor for sdui-ha and Spotify Flex. Standard library only: no pip, no network at
 # build time beyond the digest-pinned base image. Build context is the assembled app
 # folder (this file, config.yaml, tools/ha_executor and tools/ha_app_executor copied
 # from one reviewed commit).
