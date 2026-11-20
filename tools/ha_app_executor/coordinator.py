@@ -30,6 +30,7 @@ from .supervisor import TERMINAL_PHASES, JournaledSupervisor, SupervisorJournal,
 # Active target (targets.use() switches OPS_DIRECTORY, POLICY and MAX_POLLS).
 OPS_DIRECTORY = "/data/ops"
 MAX_POLLS = 720  # 5 s each: 60 minutes, the rest via resolve
+START_POLLS = 60  # 5 s each: wait up to 5 minutes for "started" after a vanished update job
 # Owner-side policy for sdui-ha 1.0.15 on the aarch64 host (Dockerfile pinnt die Basisimages selbst, siehe SDUI#18). Changing it requires a reviewed PR.
 POLICY = Policy(
     architecture="aarch64",
@@ -184,6 +185,41 @@ class Coordinator:
             result = engine.resume()
         return result
 
+    def _update_evidence(self, state, info):
+        """Target evidence for an update job Supervisor no longer reports.
+
+        JOB_SUCCEEDED: pinned version, started and live folder equal to the package.
+        JOB_FAILED: still the previous version. None: anything else.
+        """
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
+        if (info["version"] == state["pin"]["version"] and info["state"] == "started"
+                and tree_digest(live) == state["package_tree"]):
+            return "JOB_SUCCEEDED"
+        if info["version"] == state["previous_version"]:
+            return "JOB_FAILED"
+        return None
+
+    def _settle_vanished_update(self, directory, state, job):
+        """Complete an install whose finished update job Supervisor already dropped.
+
+        The install itself is owner-approved. Only unambiguous success is settled here:
+        confirmed job id, no longer listed, app started on the pinned version with the
+        live folder equal to the package. Anything else (including the previous version)
+        stays UNKNOWN for the owner's ``resolve``. Nothing is submitted to Supervisor.
+        """
+        if job["job_id"] is None or self.client.job_listed(job["job_id"]):
+            return job
+        info = self.client.app_info()
+        polls = 0
+        while info["state"] != "started" and polls < START_POLLS:
+            self.wait(self.poll_seconds)
+            polls += 1
+            info = self.client.app_info()
+        if self._update_evidence(state, info) != "JOB_SUCCEEDED" or self.client.job_listed(job["job_id"]):
+            return job
+        engine = JournaledSupervisor(self.client, SupervisorJournal(directory / "update"))
+        return engine.settle("JOB_SUCCEEDED", approved=True)
+
     def _stop(self, journal, state, reason, result="STOPPED"):
         state["stopped"] = reason
         journal.write(state)
@@ -234,6 +270,8 @@ class Coordinator:
             journal.write(state)
         if state["phase"] == "RELOADED":
             job = self._job(directory / "update", "update", pin, state["backup_id"])
+            if job["result"] == "UNKNOWN":
+                job = self._settle_vanished_update(directory, state, job)
             if job["result"] != "JOB_SUCCEEDED":
                 return self._stop(journal, state, "update_" + job["result"].lower(), job["result"])
             state["phase"], state["stopped"] = "UPDATED", None
@@ -291,7 +329,6 @@ class Coordinator:
             raise ExecutorError("approval_required")
         journal = self._journal(operation_id)
         directory = self.ops / operation_id
-        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         with self.active.lock():
             if self.active.read().get("operation_id") != operation_id:
                 raise ExecutorError("operation_not_active")
@@ -309,13 +346,8 @@ class Coordinator:
                         raise ExecutorError("resolve_job_unconfirmed")
                     if self.client.job_listed(job["job_id"]):
                         raise ExecutorError("update_running")
-                    info = self.client.app_info()
-                    if (info["version"] == state["pin"]["version"] and info["state"] == "started"
-                            and tree_digest(live) == state["package_tree"]):
-                        outcome = "JOB_SUCCEEDED"
-                    elif info["version"] == state["previous_version"]:
-                        outcome = "JOB_FAILED"
-                    else:
+                    outcome = self._update_evidence(state, self.client.app_info())
+                    if outcome is None:
                         raise ExecutorError("resolve_refused")
                     engine.settle(outcome, approved=True)
                 elif job["result"] not in TERMINAL_PHASES:

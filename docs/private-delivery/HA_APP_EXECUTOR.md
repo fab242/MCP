@@ -335,6 +335,19 @@ bisherige Version → `JOB_FAILED`, danach ist `rollback` möglich; alles andere
 `resolve_job_unconfirmed`. Das ist eine Eigentümerentscheidung auf Zustandsbeleg,
 kein Jobnachweis.
 
+**Selbst abschließen (U8g, Version 0.3.1):** Der eindeutige Erfolgsfall wird jetzt
+schon im `install` selbst erledigt. Endet der Update-Job mit `UNKNOWN`, prüft der
+Ausführer im selben Lauf: Job-ID bestätigt, Job nicht mehr in `/jobs/info`, dann
+bis zu 60 × 5 s auf `started` warten, danach Version = Pin, `started` und
+Live-Ordner = Paketinhalt (dieselbe Prüffunktion wie `resolve`), zum Schluss noch
+einmal „nicht gelistet“. Nur wenn alles zutrifft, gilt der Job als `JOB_SUCCEEDED`
+und die Installation läuft bis `INSTALLED` weiter (Lauf endet `AUTO_DONE`, keine
+`error`-Anzeige in HA). Es wird nichts erneut eingereicht. **Kein automatisches
+`JOB_FAILED`:** steht noch die alte Version da, fehlt die Job-ID, ist der Job noch
+gelistet oder passen Version/Ordner nicht, bleibt es bei `UNKNOWN`/`update_unknown`
+und `resolve` (danach ggf. `rollback`) entscheidet wie bisher. Anlass: sdui-ha
+(18.11.) und Spotify Flex (20.11.) endeten bei jeder Installation so.
+
 Das Tar der alten Quellen wird nach dem Schreiben erneut gelesen und gegen den
 festgehaltenen Inhaltsdigest geprüft (`source_archive_mismatch`). 
 
@@ -426,7 +439,7 @@ Paketvertrag, Policy, Journalverzeichnisse, Sicherungsname, Wartezeit) und stell
 | Suchwurzel für doppelte Slugs | `/addons` | `/addons` |
 | Paket | `config.yaml`, `build.yaml`, `Dockerfile`, `bootstrap.py`, `app/**/*.py` | ganzer App-Ordner, max. 8 Pfadteile, ohne `__pycache__`/`*.bak*`; Pflicht: `config.yaml`, `build.yaml`, `Dockerfile`, `rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script`, `rootfs/opt/flex/flex/server.py` |
 | Journale | `/data/ops`, `/data/sdui-ha-target` (unverändert) | `/data/ops-ha-spotify-flex-app`, `/data/ha-spotify-flex-app-target` |
-| Wartezeit Update | 60 min | 120 min (Build OwnTone/go-librespot), Rest über `resolve` |
+| Wartezeit Update | 60 min | 120 min (Build OwnTone/go-librespot); verschwundener Job: Selbstabschluss (0.3.1), sonst `resolve` |
 | Policy | sdui-ha 1.0.15 | Spotify Flex 1.17.6 (Prüfkopie `tests/fixtures/spotify_flex_1_17_6/`) |
 
 Die Policy pinnt `config.yaml` (ohne Version), `build.yaml` und `Dockerfile` byte- bzw. inhaltsgenau.

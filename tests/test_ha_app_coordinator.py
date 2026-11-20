@@ -33,6 +33,7 @@ class FakeSupervisor:
         self.vanish = False            # Supervisor drops the finished update job: GET /jobs/<id> -> 404
         self.hide_get = False          # GET /jobs/<id> fails although /jobs/info lists the job
         self.update_noop = False       # update job ends without changing the version
+        self.after_update_state = "started"   # app state right after a finished update
 
     def _live_version(self):
         text = (self.live / "config.yaml").read_text()
@@ -120,7 +121,10 @@ class FakeSupervisor:
                 version = self.version
                 effect = lambda: self.backups.__setitem__(reference, version)
             elif action == "update":
-                effect = lambda: None if self.update_noop else setattr(self, "version", self.offered)
+                def effect():
+                    if not self.update_noop:
+                        self.version = self.offered
+                    self.state = self.after_update_state
             else:
                 slug = path.split("/")[2]
                 effect = lambda: setattr(self, "version", self.backups[slug])
@@ -161,8 +165,8 @@ class CoordinatorTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.old_tree = tree_digest(self.live)
 
-    def coordinator(self, **kwargs):
-        return Coordinator(SupervisorClient("t" * 32), wait=lambda seconds: None, **kwargs)
+    def coordinator(self, wait=None, **kwargs):
+        return Coordinator(SupervisorClient("t" * 32), wait=wait or (lambda seconds: None), **kwargs)
 
     def install(self, c=None):
         return (c or self.coordinator()).install(self.candidate, self.archive, self.pin, approved=True)
@@ -311,22 +315,59 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(self.server.posts.count("update"), 1)
         return result["operation_id"]
 
-    def test_vanished_successful_update_resolves_to_installed_then_rolls_back(self):
+    def test_vanished_successful_update_completes_install_by_itself(self):
+        self.server.vanish = True
+        result = self.install()
+        self.assertEqual(result["result"], "INSTALLED")
+        self.assertEqual(self.server.version, "1.0.14")
+        self.assertEqual(self.server.posts.count("update"), 1)       # nothing resubmitted
+        self.assertEqual(self.coordinator().status()["result"], "IDLE")
+        self.assertEqual(self.coordinator().check(self.candidate, self.archive, self.pin)["result"], "IDENTICAL")
+        update_journal = next((self.root / "data" / "ops").glob("*/update"))
+        self.assertIn('"JOB_SUCCEEDED"', "".join(f.read_text() for f in update_journal.rglob("*.json")))
+        self.server.vanish = False
+        back = self.coordinator().rollback(result["operation_id"], approved=True)
+        self.assertEqual(back["result"], "ROLLED_BACK")
+        self.assertEqual((self.server.version, tree_digest(self.live)), ("1.0.13", self.old_tree))
+        self.assert_no_secret()
+
+    def test_vanished_update_waits_for_started(self):
+        self.server.vanish = True
+        self.server.after_update_state = "startup"
+        calls = []
+        def wait(seconds):
+            calls.append(seconds)
+            if len(calls) == 3:
+                self.server.state = "started"
+        result = self.install(self.coordinator(wait=wait))
+        self.assertEqual(result["result"], "INSTALLED")
+        self.assertEqual(len(calls), 3)
+
+    def test_vanished_update_never_started_stays_unknown_then_resolve(self):
+        self.server.after_update_state = "startup"
         operation = self.unknown_update(vanish=True)
         self.assertEqual(self.server.version, "1.0.14")      # the update did run
         with self.assertRaisesRegex(ExecutorError, "update_unresolved"):
             self.coordinator().rollback(operation, approved=True)
+        self.server.state = "started"
         posts = list(self.server.posts)
         result = self.coordinator().resolve(operation, approved=True)
         self.assertEqual((result["result"], result["operation_id"]), ("INSTALLED", operation))
         self.assertEqual(self.server.posts, posts)            # nothing submitted
         self.assertEqual(self.coordinator().status()["result"], "IDLE")
-        self.assertEqual(self.coordinator().check(self.candidate, self.archive, self.pin)["result"], "IDENTICAL")
-        self.server.vanish = False
-        back = self.coordinator().rollback(operation, approved=True)
-        self.assertEqual(back["result"], "ROLLED_BACK")
-        self.assertEqual((self.server.version, tree_digest(self.live)), ("1.0.13", self.old_tree))
-        self.assert_no_secret()
+
+    def test_vanished_update_with_foreign_live_folder_stays_unknown(self):
+        original = self.server.handle
+        def tamper(method, path, body):
+            data = original(method, path, body)
+            if method == "POST" and path.endswith("/update"):
+                (self.live / "app" / "main.py").write_bytes(b"# changed by someone\n")
+            return data
+        self.server.vanish = True
+        with patch.object(self.server, "handle", side_effect=tamper):
+            result = self.install()
+        self.assertEqual((result["result"], result["reason"]), ("UNKNOWN", "update_unknown"))
+        self.assertEqual(self.server.posts.count("update"), 1)
 
     def test_vanished_failed_update_resolves_to_job_failed_then_rolls_back(self):
         operation = self.unknown_update(vanish=True, update_noop=True)
@@ -351,7 +392,9 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual((tree_digest(self.live), list(self.server.posts), self.coordinator().status()), before)
 
     def test_resolve_refused_when_evidence_does_not_match(self):
+        self.server.after_update_state = "startup"           # install cannot settle by itself
         operation = self.unknown_update(vanish=True)
+        self.server.state = "started"
         (self.live / "app" / "main.py").write_bytes(b"# changed by someone\n")
         with self.assertRaisesRegex(ExecutorError, "resolve_refused"):
             self.coordinator().resolve(operation, approved=True)
