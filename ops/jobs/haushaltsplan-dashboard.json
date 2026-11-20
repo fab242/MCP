@@ -1,0 +1,12 @@
+{
+  "job_schema": 1,
+  "job_id": "haushaltsplan-dashboard-1-4-22-check-20261120",
+  "project_id": "haushaltsplan-dashboard",
+  "action": "check",
+  "version": "1.4.22",
+  "source_commit": "4d474c32dc68ac46ed7035202796674d84c4d15b",
+  "digest": "sha256:aab0ad3d38d3912f755fe5db19738c73c39ce764d001329d4a5e1ba0b833a423",
+  "target": "unraid_container",
+  "artifact_name": "ghcr.io/fab242/haushaltsplan-dashboard",
+  "operation_id": ""
+}
