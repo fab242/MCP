@@ -2,6 +2,10 @@
 
 ## Aktueller verifizierter Stand (13.11.2026, ergänzt 20.11.2026)
 
+- **20.11.2026 – OpenCode-Anbindung (Quellcode gemergt, Live-Schritt offen):**
+  - **Gateway:** Optional erlaubt der OAuth-Gateway genau **einen** festen Loopback-Redirect für OpenCode (`OAUTH_OPENCODE_REDIRECT_URI`, exakt `http://127.0.0.1:<Port>/callback` oder `http://localhost:<Port>/callback`, Port 1024–65535, kein Wildcard). Ohne die Variable verhält er sich unverändert (nur claude.ai); Registrierung und Authorize prüfen dieselbe Allowlist. PR #100, Quellcommit `f37cb38`, gemergt als `9d36dc5`; Offline-Tests ergänzt.
+  - **Einrichtung:** OpenCode-Server in `opencode.jsonc` mit fester `redirect_uri`/`callback_port` (Beispiel 19876), dann `/mcps` → Server wählen → Passphrase-Freigabe. Jede Ressource (`/mcp`, `/planner/mcp`) wird getrennt freigegeben; Credentials liegen außerhalb der Konfiguration. Details: `deploy/unraid-mcp/OAUTH_GATEWAY.md`.
+  - **Noch nicht live:** Der laufende Gateway muss mit dem neuen Quellstand **und** gesetzter `OAUTH_OPENCODE_REDIRECT_URI` neu gestartet werden (eigene Live-Freigabe, Funnel-Pfad unverändert). Ein erfolgreicher OpenCode-Login ist nicht belegt.
 - **20.11.2026 – U8 „Kein Kopieren mehr“, Abschluss (belegt in HA, Unraid und GitHub):**
   - **S2′ Bridge-Image/Betriebsdienst:** Neues Bridge-Image (Digest `sha256:87c30b62…d72f`) einmal über das GHCR-Gate privat veröffentlicht (PR #90); `mcp-operator` aktualisierte sich per `ops/unraid/state.json` selbst. Jobs laufen über Git (`ops/jobs/<projekt>.json`, Merge = Freigabe), Unraid-Zustand über `ops/unraid/state.json` (je `apply_id` einmal).
   - **S3 Release-Pipeline ha-spotify-flex-app:** Deploy-Key, Rulesets `release-tags` und `main-protection`, Tag `v1.17.6`, signiertes Release (öffentlicher Sigstore-Eintrag mit gesonderter Zustimmung), Quellcommit `eb7f7cb`.
