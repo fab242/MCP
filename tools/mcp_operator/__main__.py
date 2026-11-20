@@ -10,6 +10,9 @@ Every cycle (default 5 minutes):
    (tools.mcp_operator.state) once, with backup and rollback.
 4. Write ``status.json`` (no secrets), served at ``/status``.
 
+One-time switch-over on Unraid: ``python -m tools.mcp_operator bootstrap --image …``
+(see tools/mcp_operator/bootstrap.py).
+
 Environment:
   OPERATOR_APP_ID, OPERATOR_INSTALLATION_ID, OPERATOR_APP_KEY_FILE   GitHub App (read only)
   OPERATOR_REPOSITORY        default fab242/MCP
@@ -177,4 +180,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["bootstrap"]:
+        from .bootstrap import main as bootstrap_main
+        sys.exit(bootstrap_main(sys.argv[2:]))
     sys.exit(main())

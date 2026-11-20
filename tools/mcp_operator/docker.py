@@ -32,16 +32,16 @@ class _UnixConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-def check_name(name: str) -> str:
+def check_name(name: str, allowed=ALLOWED) -> str:
     base = name[:-len("-prev")] if name.endswith("-prev") else name
-    if base not in ALLOWED:
+    if base not in allowed:
         raise DockerError("container not allowed")
     return name
 
 
 class DockerClient:
-    def __init__(self, socket_path="/var/run/docker.sock", timeout=60):
-        self.socket_path, self.timeout = socket_path, timeout
+    def __init__(self, socket_path="/var/run/docker.sock", timeout=60, allowed=ALLOWED):
+        self.socket_path, self.timeout, self.allowed = socket_path, timeout, frozenset(allowed)
 
     def _call(self, method, path, body=None, ok=(200, 201, 204, 304), extra_headers=None):
         connection = _UnixConnection(self.socket_path, self.timeout)
@@ -65,10 +65,10 @@ class DockerClient:
         return json.loads(data) if data else {}
 
     def inspect(self, name):
-        return self._call("GET", "/containers/%s/json" % quote(check_name(name), safe=""))
+        return self._call("GET", "/containers/%s/json" % quote(check_name(name, self.allowed), safe=""))
 
     def create(self, name, config):
-        result = self._call("POST", "/containers/create?name=%s" % quote(check_name(name), safe=""), config)
+        result = self._call("POST", "/containers/create?name=%s" % quote(check_name(name, self.allowed), safe=""), config)
         if not result or "Id" not in result:
             raise DockerError("create failed")
         return result["Id"]
@@ -84,7 +84,7 @@ class DockerClient:
 
     def rename(self, ident, new_name):
         self._call("POST", "/containers/%s/rename?name=%s" % (quote(ident, safe=""),
-                                                              quote(check_name(new_name), safe="")))
+                                                              quote(check_name(new_name, self.allowed), safe="")))
 
     def remove(self, ident):
         self._call("DELETE", "/containers/%s?force=true" % quote(ident, safe=""))

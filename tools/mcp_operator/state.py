@@ -157,8 +157,11 @@ class Applier:
                 found.append(name)
         return found
 
-    def _replace(self, name, image, undo, network_mode=None):
-        """Recreate one allowlisted container with a new image and/or network namespace."""
+    def _replace(self, name, image, undo, network_mode=None, adjust=None):
+        """Recreate one allowlisted container with a new image and/or network namespace.
+
+        ``adjust`` may change the cloned create-configuration (used once by bootstrap
+        to move the forwarder onto the bridge image)."""
         old = self.docker.inspect(name)
         if old is None:
             raise StateError("container missing: " + name)
@@ -171,7 +174,10 @@ class Applier:
             self.docker.pull(image, self.registry_auth)
         self.docker.rename(old["Id"], name + "-prev")
         undo.append(("rename", old["Id"], name, old["State"]["Running"]))
-        new_id = self.docker.create(name, _clone_config(old, image, network_mode))
+        config = _clone_config(old, image, network_mode)
+        if adjust is not None:
+            adjust(config, old)
+        new_id = self.docker.create(name, config)
         undo.append(("remove", new_id))
         self.docker.stop(old["Id"])
         self.docker.start(new_id)
