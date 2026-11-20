@@ -217,3 +217,9 @@ Keine Architekturentscheidung ohne überprüfbare technische Grundlage behaupten
 ## U8 – Lehre: Terminal-Blöcke (20.11.2026)
 
 - Befehlsblöcke für interaktive Terminals werden ohne `set -e` geschrieben (beendet sonst die Shell mit Fehlerstatus), und jeder Block nennt das Terminal (HA oder Unraid). Ein versehentlich im HA-Terminal ausgeführtes `docker image prune -f` löschte nur ungenutzte Basis-Images (122 MB, harmlos).
+
+## OpenCode – genau ein fester Loopback-Redirect (20.11.2026)
+
+- **Anlass:** OpenCode registriert sich dynamisch und leitet nach der Anmeldung auf einen lokalen Loopback-Callback um. claude.ai nutzt dagegen eine feste Cloud-URL; ein pauschales „alle Loopback-Ports“ hätte den Redirect-Schutz aufgeweicht.
+- **Entscheidung:** Der Gateway akzeptiert nur, wenn `OAUTH_OPENCODE_REDIRECT_URI` ausdrücklich gesetzt ist, und dann genau diese eine URI (`http://127.0.0.1:<Port>/callback` oder `http://localhost:<Port>/callback`, Port 1024–65535, ohne Query/Fragment). Ohne die Variable bleiben Registrierung und Authorize unverändert; die Passphrase-Freigabe je Ressource bleibt der eigentliche Genehmigungsschritt.
+- **Status:** Quellcode, Offline-Tests und Doku gemergt (PR #100, `f37cb38`, main `9d36dc5`). Der Gateway läuft seit 20.11.2026 (19:49 lokal) mit genau diesem Quellstand und gesetzter `OAUTH_OPENCODE_REDIRECT_URI`; Rückweg (`gateway.env.bak-opencode-20261120`, `src-5213ae9`, gestoppter `mcp-oauth-gateway-prev`) ist gesichert. Ein erfolgreicher OpenCode-Login ist weiterhin **nicht** belegt; die Passphrase-Freigabe bleibt der genehmigende Schritt.
