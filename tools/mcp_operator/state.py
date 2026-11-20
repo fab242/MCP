@@ -12,7 +12,12 @@ owner's approval. Applied once per ``apply_id``:
    A changed image recreates the container with its own previous configuration
    (only the image differs); containers sharing the bridge's network namespace are
    recreated against the new bridge.
-3. Restart: the bridge reads its client list at start; after a client change the
+3. Projects (optional ``projects_add``, U8e): a new project is appended to the bridge
+   policy (the file named by the bridge's ``BRIDGE_POLICY_FILE``, which lives in the same
+   protected folder as the client list) and to the forwarder's ``FORWARDER_PROJECTS``.
+   Additive only: an existing project with other settings is refused, never rewritten.
+   The new policy is validated with the bridge's own loader before it replaces the old one.
+4. Restart: the bridge reads its client list and policy at start; after a change the
    bridge and its namespace dependents are restarted.
 
 Any failure rolls back what was changed in this run (clients file, containers) and
@@ -29,12 +34,18 @@ from pathlib import Path
 from .docker import ALLOWED, HELPER, SELF, DockerError
 
 STATE_KEYS = frozenset(("state_schema", "apply_id", "clients_add", "clients_remove", "containers", "restart"))
+OPTIONAL_KEYS = frozenset(("projects_add",))
+PROJECT_KEYS = frozenset(("project", "repository", "workflow", "event", "max_asset_bytes"))
 BRIDGE = "mcp-release-bridge"
+FORWARDER = "mcp-bridge-forwarder"
 _APPLY_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _IMAGE = re.compile(r"ghcr\.io/fab242/[a-z0-9][a-z0-9-]{0,63}@sha256:[0-9a-f]{64}\Z")
 _SELF_IMAGE = re.compile(r"ghcr\.io/fab242/mcp-release-bridge@sha256:[0-9a-f]{64}\Z")
+_REPO = re.compile(r"fab242/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+_WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_-]{1,64}\.ya?ml\Z")
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 
 
 class StateError(ValueError):
@@ -42,7 +53,7 @@ class StateError(ValueError):
 
 
 def validate_state(doc) -> dict:
-    if type(doc) is not dict or set(doc) != STATE_KEYS:
+    if type(doc) is not dict or not STATE_KEYS <= set(doc) or set(doc) - STATE_KEYS - OPTIONAL_KEYS:
         raise StateError("state fields")
     if type(doc["state_schema"]) is not int or doc["state_schema"] != 1:
         raise StateError("state schema")
@@ -71,7 +82,58 @@ def validate_state(doc) -> dict:
     restart = doc["restart"]
     if type(restart) is not list or set(restart) - ALLOWED or len(set(restart)) != len(restart):
         raise StateError("restart")
+    projects = doc.get("projects_add", [])
+    if type(projects) is not list or len(projects) > 10:
+        raise StateError("projects_add")
+    names = set()
+    for entry in projects:
+        if (type(entry) is not dict or set(entry) != PROJECT_KEYS
+                or type(entry["project"]) is not str or not _PROJECT.fullmatch(entry["project"])
+                or entry["project"] in names
+                or type(entry["repository"]) is not str or not _REPO.fullmatch(entry["repository"])
+                or type(entry["workflow"]) is not str or not _WORKFLOW.fullmatch(entry["workflow"])
+                or entry["event"] not in ("push", "release", "workflow_dispatch")
+                or type(entry["max_asset_bytes"]) is not int
+                or not 1 <= entry["max_asset_bytes"] <= 64 * 1024 * 1024):
+            raise StateError("projects_add entry")
+        names.add(entry["project"])
     return doc
+
+
+def _env(info: dict) -> dict:
+    result = {}
+    for item in info["Config"].get("Env") or []:
+        key, _sep, value = item.partition("=")
+        result[key] = value
+    return result
+
+
+def policy_block(entry: dict, apply_id: str) -> str:
+    """TOML table for one project; all values are validated identifiers (no quoting issues)."""
+    return ("\n# U8e: added by mcp-operator, apply_id %s\n[projects.%s]\nrepository = \"%s\"\n"
+            "workflow = \"%s\"\nevent = \"%s\"\nmax_asset_bytes = %d\n") % (
+        apply_id, entry["project"], entry["repository"], entry["workflow"], entry["event"],
+        entry["max_asset_bytes"])
+
+
+def add_projects(before: bytes, entries: list, apply_id: str) -> bytes:
+    """Additive policy change; an existing project must already have exactly these settings."""
+    import tomllib
+    try:
+        current = tomllib.loads(before.decode("utf-8")).get("projects", {})
+    except (UnicodeError, tomllib.TOMLDecodeError) as exc:
+        raise StateError("policy unreadable") from exc
+    text = before.decode("utf-8")
+    for entry in entries:
+        wanted = {key: entry[key] for key in PROJECT_KEYS - {"project"}}
+        existing = current.get(entry["project"])
+        if existing is None:
+            if not text.endswith("\n"):
+                text += "\n"
+            text += policy_block(entry, apply_id)
+        elif existing != wanted:
+            raise StateError("project exists with other settings: " + entry["project"])
+    return text.encode("utf-8")
 
 
 def merge_clients(current: list, doc: dict) -> list:
@@ -90,7 +152,7 @@ def merge_clients(current: list, doc: dict) -> list:
 
 
 class ClientsFile:
-    """Atomic rewrite keeping owner and mode; backup before change."""
+    """Atomic rewrite keeping owner and mode; backup before change (also used for the policy)."""
 
     def __init__(self, path, backup_dir):
         self.path, self.backup_dir = Path(path), Path(backup_dir)
@@ -115,9 +177,9 @@ class ClientsFile:
         os.chmod(temporary, info.st_mode & 0o777)
         os.replace(temporary, self.path)
 
-    def backup(self, apply_id: str, data: bytes):
+    def backup(self, apply_id: str, data: bytes, kind: str = "clients", suffix: str = ".json"):
         self.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target = self.backup_dir / ("clients-%s.json" % apply_id)
+        target = self.backup_dir / ("%s-%s%s" % (kind, apply_id, suffix))
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -204,6 +266,8 @@ class Applier:
                         starts.append((name != BRIDGE, ident))
                 elif step[0] == "clients":
                     self.clients.write(step[1])
+                elif step[0] == "policy":
+                    step[1].write(step[2])
             except (DockerError, OSError, StateError):
                 pass  # best effort; status reports the failure
         for _order, ident in sorted(starts):
@@ -211,6 +275,58 @@ class Applier:
                 self.docker.start(ident)
             except (DockerError, OSError):
                 pass
+
+    def _sibling(self, container_path) -> ClientsFile:
+        """A file the bridge reads, located in the protected folder that also holds clients.json."""
+        name = os.path.basename(container_path or "")
+        if not _FILE_NAME.fullmatch(name):
+            raise StateError("bridge file name")
+        return ClientsFile(self.clients.path.parent / name, self.clients.backup_dir)
+
+    def _add_projects(self, doc, undo, changed) -> bool:
+        bridge = self.docker.inspect(BRIDGE)
+        if bridge is None:
+            raise StateError("container missing: " + BRIDGE)
+        env = _env(bridge)
+        policy = self._sibling(env.get("BRIDGE_POLICY_FILE"))
+        before = policy.read()
+        after = add_projects(before, doc["projects_add"], doc["apply_id"])
+        policy_changed = after != before
+        if policy_changed:
+            self._validate_policy(policy, after, self._sibling(env.get("BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE")))
+            policy.backup(doc["apply_id"], before, "policy", ".toml")
+            policy.write(after)
+            undo.append(("policy", policy, before))
+            changed.append("policy")
+        forwarder = self.docker.inspect(FORWARDER)
+        if forwarder is not None:
+            listed = [p for p in _env(forwarder).get("FORWARDER_PROJECTS", "").split(",") if p]
+            missing = [e["project"] for e in doc["projects_add"] if e["project"] not in listed]
+            if missing:
+                value = "FORWARDER_PROJECTS=" + ",".join(listed + missing)
+
+                def adjust(config, _old):
+                    config["Env"] = [item for item in config.get("Env") or []
+                                     if not item.startswith("FORWARDER_PROJECTS=")] + [value]
+                self._replace(FORWARDER, forwarder["Config"]["Image"], undo,
+                              forwarder["HostConfig"].get("NetworkMode"), adjust)
+                changed.append(FORWARDER)
+        return policy_changed
+
+    def _validate_policy(self, policy: ClientsFile, data: bytes, key: ClientsFile) -> None:
+        """Run the bridge's own loader on the candidate text before it replaces the policy."""
+        from bridge.settings import ConfigurationError, load_settings
+        temporary = policy.path.with_name("." + policy.path.name + ".check")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        try:
+            load_settings(temporary, environ={"BRIDGE_GITHUB_APP_PRIVATE_KEY_FILE": str(key.path),
+                                              "BRIDGE_CLIENTS_FILE": str(self.clients.path)})
+        except (ConfigurationError, ValueError, OSError) as exc:
+            raise StateError("new policy rejected by the bridge loader") from exc
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def apply(self, doc: dict) -> dict:
         doc = validate_state(doc)
@@ -254,6 +370,9 @@ class Applier:
                         mode = None
                     self._replace(name, image, undo, mode)
                     changed.append(name)
+            if doc.get("projects_add"):
+                if self._add_projects(doc, undo, changed):
+                    clients_changed = True  # the bridge must re-read its policy
             restart = list(doc["restart"])
             if clients_changed and BRIDGE not in changed and BRIDGE not in restart:
                 restart.insert(0, BRIDGE)
@@ -277,7 +396,7 @@ class Applier:
                     raise StateError("not running after apply: " + name)
         except (StateError, DockerError, OSError, ValueError, KeyError, TypeError) as exc:
             self._undo(undo)
-            if any(step[0] == "clients" for step in undo):
+            if any(step[0] in ("clients", "policy") for step in undo):
                 # The bridge may already run with the new list: restart it with the restored one.
                 try:
                     bridge = self.docker.inspect(BRIDGE)

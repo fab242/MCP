@@ -20,7 +20,13 @@ Veröffentlichung für Bridge, Weiterleiter und Betriebsdienst.
    - `containers`: nur `mcp-release-bridge`, `mcp-update-planner`, `mcp-bridge-forwarder`, nur Images
      `ghcr.io/fab242/…@sha256:…`. Neu erstellt wird mit der bisherigen Konfiguration, nur das Image
      ändert sich; Container im Netz-Namensraum der Bridge werden gegen die neue Bridge neu erstellt.
-   - `restart`: ausdrückliche Neustarts; nach Client-Änderung startet die Bridge samt Abhängigen neu.
+   - `projects_add` (optional, U8e): neues Projekt `{project, repository, workflow, event, max_asset_bytes}`
+     wird an die Bridge-Policy angehängt (Datei aus `BRIDGE_POLICY_FILE` der Bridge, im selben geschützten
+     Ordner wie `clients.json`) und in `FORWARDER_PROJECTS` des Weiterleiters ergänzt (Weiterleiter wird mit
+     sonst gleicher Konfiguration neu erstellt). Nur hinzufügen: ein vorhandenes Projekt mit anderen Werten
+     wird abgelehnt, nie überschrieben. Die neue Policy wird vorher mit dem Lader der Bridge geprüft,
+     Sicherung unter `/data/backups/policy-<apply_id>.toml`. Planer-Einträge bleiben unberührt.
+   - `restart`: ausdrückliche Neustarts; nach Client- oder Policy-Änderung startet die Bridge samt Abhängigen neu.
    - Fehler → alles aus diesem Lauf zurück (Client-Datei, Container), Grund im Status. Eine
      gescheiterte `apply_id` wird nicht wiederholt.
 4. `/status` (JSON, keine Geheimnisse): letzter MCP-Commit, Spiegel-Commit, letzte Übernahme.
