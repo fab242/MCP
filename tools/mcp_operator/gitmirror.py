@@ -115,3 +115,64 @@ class BareRepo:
         os.replace(temporary, self.path / "refs/heads/main")
         (self.path / "info/refs").write_bytes(commit.encode() + b"\trefs/heads/main\n")
         return commit, True
+
+
+# --- read side for the smart HTTP protocol (U8c) ----------------------------------------
+
+_TYPES = {b"commit": 1, b"tree": 2, b"blob": 3}
+
+
+def read_object(repo_path, oid: str) -> tuple[bytes, bytes]:
+    """(kind, body) of one loose object; the id is checked against the content."""
+    if not _HEX40.fullmatch(oid):
+        raise MirrorError("invalid object id")
+    raw = zlib.decompress((Path(repo_path) / "objects" / oid[:2] / oid[2:]).read_bytes())
+    if hashlib.sha1(raw).hexdigest() != oid:
+        raise MirrorError("corrupt object")
+    header, body = raw.split(b"\0", 1)
+    kind, size = header.split(b" ", 1)
+    if kind not in _TYPES or int(size) != len(body):
+        raise MirrorError("corrupt object")
+    return kind, body
+
+
+def snapshot_objects(repo_path, commit: str) -> list:
+    """The commit, its tree and everything below – exactly what a depth-1 clone needs."""
+    kind, body = read_object(repo_path, commit)
+    if kind != b"commit":
+        raise MirrorError("not a commit")
+    result, stack, seen = [(commit, kind, body)], [body[5:45].decode()], {commit}
+    while stack:
+        oid = stack.pop()
+        if oid in seen:
+            continue
+        seen.add(oid)
+        kind, data = read_object(repo_path, oid)
+        result.append((oid, kind, data))
+        if kind == b"tree":
+            position = 0
+            while position < len(data):
+                space = data.index(b" ", position)
+                nul = data.index(b"\0", space)
+                stack.append(data[nul + 1:nul + 21].hex())
+                position = nul + 21
+    return result
+
+
+def pack(objects) -> bytes:
+    """Version-2 pack without deltas."""
+    import struct
+    out = [b"PACK", struct.pack(">II", 2, len(objects))]
+    for _oid, kind, body in objects:
+        size = len(body)
+        byte = (_TYPES[kind] << 4) | (size & 0x0F)
+        size >>= 4
+        header = bytearray()
+        while size:
+            header.append(byte | 0x80)
+            byte = size & 0x7F
+            size >>= 7
+        header.append(byte)
+        out.append(bytes(header) + zlib.compress(body))
+    data = b"".join(out)
+    return data + hashlib.sha1(data).digest()

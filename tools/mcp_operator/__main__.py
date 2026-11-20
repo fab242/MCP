@@ -150,7 +150,7 @@ class Operator:
 def main() -> int:
     from bridge.github_app import GitHubAppClient
     import requests
-    from .docker import DockerClient
+    from .docker import OPERATOR_ALLOWED, DockerClient
 
     env = os.environ
     try:
@@ -167,7 +167,7 @@ def main() -> int:
         return 2
     session = requests.Session()
     github = GitHubAppClient(settings, session=session)
-    applier = Applier(DockerClient(), clients, registry_auth=registry_auth(env.get("OPERATOR_DOCKER_CONFIG")))
+    applier = Applier(DockerClient(allowed=OPERATOR_ALLOWED), clients, registry_auth=registry_auth(env.get("OPERATOR_DOCKER_CONFIG")))
     operator = Operator(github=github, session=session, repository=env.get("OPERATOR_REPOSITORY", "fab242/MCP"),
                         data_dir=data, mirror_url=mirror_url, bridge_url=env.get("OPERATOR_BRIDGE_URL", ""),
                         applier=applier)
@@ -180,6 +180,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["replace-self"]:
+        from .selfupdate import main as replace_main
+        sys.exit(replace_main(sys.argv[2:]))
     if sys.argv[1:2] == ["bootstrap"]:
         from .bootstrap import main as bootstrap_main
         sys.exit(bootstrap_main(sys.argv[2:]))

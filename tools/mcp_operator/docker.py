@@ -13,6 +13,11 @@ import socket
 from urllib.parse import quote
 
 ALLOWED = frozenset({"mcp-release-bridge", "mcp-update-planner", "mcp-bridge-forwarder"})
+SELF = "mcp-operator"
+HELPER = "mcp-operator-update"
+# The running operator may additionally inspect itself and start the one-shot helper
+# that replaces it (it never stops or recreates itself directly).
+OPERATOR_ALLOWED = ALLOWED | {SELF, HELPER}
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
