@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from tools.mcp_operator import __main__ as operator_main
-from tools.mcp_operator.docker import DockerError, check_name
+from tools.mcp_operator.docker import OPERATOR_ALLOWED, DockerError, check_name
 from tools.mcp_operator.gitmirror import BareRepo, MirrorError
 from tools.mcp_operator.server import build_server
 from tools.mcp_operator.snapshot import SnapshotError, download_tarball, extract
@@ -72,6 +72,46 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual(b"version: 2\n", (clone / "app/config.yaml").read_bytes())
 
 
+class SmartHttpTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_shallow_clone_and_update_like_home_assistant(self):
+        root = tmpdir(self)
+        repo = BareRepo(root / "ha-apps.git")
+        repo.publish({"repository.yaml": b"name: x\n", "a/config.yaml": b"version: 1\n"}, "one")
+        (root / "status.json").write_text("{}")
+        server = build_server(root / "ha-apps.git", root / "status.json", "127.0.0.1", 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:%d/ha-apps.git" % server.server_address[1]
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", http_proxy="", https_proxy="", HTTP_PROXY="",
+                   HTTPS_PROXY="", no_proxy="*", NO_PROXY="*")
+        clone = root / "clone"
+        # exactly the Supervisor's command line
+        subprocess.run(["git", "clone", "-v", "--recursive", "--depth=1", "--shallow-submodules", "--", url,
+                        str(clone)], check=True, env=env, timeout=60, capture_output=True)
+        self.assertEqual(b"version: 1\n", (clone / "a/config.yaml").read_bytes())
+        repo.publish({"repository.yaml": b"name: x\n", "a/config.yaml": b"version: 2\n"}, "two")
+        subprocess.run(["git", "-C", str(clone), "fetch", "--depth=1", "origin"], check=True, env=env,
+                       timeout=60, capture_output=True)
+        subprocess.run(["git", "-C", str(clone), "reset", "--hard", "origin/main"], check=True, env=env,
+                       timeout=60, capture_output=True)
+        self.assertEqual(b"version: 2\n", (clone / "a/config.yaml").read_bytes())
+
+    def test_upload_pack_refuses_anything_but_current_main(self):
+        from tools.mcp_operator.server import pkt, upload_pack, FLUSH
+        root = tmpdir(self)
+        head, _ = BareRepo(root / "r.git").publish({"f": b"1"}, "m")
+        with self.assertRaises(MirrorError):
+            upload_pack(root / "r.git", pkt("want %s\n" % ("a" * 40)) + FLUSH + pkt("done\n"))
+        with self.assertRaises(MirrorError):
+            upload_pack(root / "r.git", pkt("want %s\n" % head) + pkt("deepen-since 1\n") + FLUSH)
+        answer = upload_pack(root / "r.git", pkt("want %s multi_ack\n" % head) + pkt("deepen 1\n") + FLUSH)
+        self.assertEqual(pkt("shallow %s\n" % head) + FLUSH, answer)
+        full = upload_pack(root / "r.git", pkt("want %s\n" % head) + FLUSH + pkt("done\n"))
+        self.assertIn(b"PACK", full)
+
+
 class ServerTests(unittest.TestCase):
     def setUp(self):
         root = tmpdir(self)
@@ -99,7 +139,8 @@ class ServerTests(unittest.TestCase):
         for path in ("/secret", "/ha-apps.git/config", "/ha-apps.git/../secret", "/ha-apps.git/objects/zz/x",
                      "/ha-apps.git/info/refs?service=git-receive-pack"):
             self.assertEqual(404, self.get(path)[0], path)
-        self.assertEqual(405, self.get("/ha-apps.git/HEAD", "POST")[0])
+        self.assertEqual(404, self.get("/ha-apps.git/git-receive-pack", "POST")[0])
+        self.assertEqual(405, self.get("/ha-apps.git/HEAD", "PUT")[0])
 
 
 def tarball(members, top="fab242-MCP-abc"):
@@ -224,7 +265,7 @@ class FakeDocker:
         return next(c for c in self.containers.values() if c["Id"] == ident)
 
     def inspect(self, name):
-        check_name(name)
+        check_name(name, OPERATOR_ALLOWED)
         found = self.containers.get(name)
         return copy.deepcopy(found) if found else None
 
@@ -235,7 +276,7 @@ class FakeDocker:
         self.log.append(("pull", image))
 
     def rename(self, ident, new):
-        check_name(new)
+        check_name(new, OPERATOR_ALLOWED)
         container = self.by_id(ident)
         del self.containers[container["Name"]]
         container["Name"] = new
@@ -243,10 +284,11 @@ class FakeDocker:
         self.log.append(("rename", ident, new))
 
     def create(self, name, config):
-        check_name(name)
+        check_name(name, OPERATOR_ALLOWED)
         ident = self.add(name, config["Image"], config["HostConfig"]["NetworkMode"])
+        self.containers[name]["Config"]["Cmd"] = config.get("Cmd")
         self.containers[name]["State"]["Running"] = False
-        self.containers[name]["Config"]["Env"] = config["Env"]
+        self.containers[name]["Config"]["Env"] = config.get("Env", [])
         self.log.append(("create", name, config["Image"], config["HostConfig"]["NetworkMode"]))
         return ident
 
@@ -324,6 +366,45 @@ class ApplierTests(unittest.TestCase):
         self.assertEqual("APPLIED", self.applier.apply(state(containers={"mcp-release-bridge": IMG}))["result"])
         self.assertEqual([], [e for e in self.docker.log if e[0] != "restart"])
         self.assertEqual([], self.docker.log)
+
+
+class SelfUpdateTests(unittest.TestCase):
+    def setUp(self):
+        root = tmpdir(self)
+        path = root / "clients.json"
+        path.write_text("[]")
+        self.docker = FakeDocker()
+        self.docker.add("mcp-operator", IMG, "bridge")
+        self.applier = Applier(self.docker, ClientsFile(path, root / "b"), wait=lambda s: None)
+
+    def test_state_may_name_a_new_operator_image_and_hands_over_to_the_helper(self):
+        result = self.applier.apply(state(containers={"mcp-operator": IMG2}))
+        self.assertEqual(("APPLIED", "HANDED_OVER"), (result["result"], result["self_update"]))
+        helper = self.docker.containers["mcp-operator-update"]
+        self.assertEqual(IMG2, helper["Config"]["Image"])
+        self.assertEqual(["python", "-m", "tools.mcp_operator", "replace-self", "--image", IMG2], helper["Config"]["Cmd"])
+        self.assertEqual(IMG, self.docker.containers["mcp-operator"]["Config"]["Image"])  # the helper does the swap
+        self.assertEqual("UNCHANGED", self.applier.apply(state(apply_id="2026-11-20-b",
+                                                                containers={"mcp-operator": IMG}))["self_update"])
+
+    def test_operator_image_must_be_the_bridge_image(self):
+        with self.assertRaises(StateError):
+            validate_state(state(containers={"mcp-operator": "ghcr.io/fab242/mcp-update-planner@sha256:" + "4" * 64}))
+
+    def test_replace_self_swaps_and_rolls_back(self):
+        from tools.mcp_operator.selfupdate import replace_self
+        result = replace_self(self.docker, IMG2, wait=lambda s: None)
+        self.assertEqual("REPLACED", result["result"])
+        self.assertEqual(IMG2, self.docker.containers["mcp-operator"]["Config"]["Image"])
+        self.assertFalse(self.docker.containers["mcp-operator-prev"]["State"]["Running"])
+        self.assertEqual("UNCHANGED", replace_self(self.docker, IMG2, wait=lambda s: None)["result"])
+        docker = FakeDocker()
+        docker.add("mcp-operator", IMG, "bridge")
+        before = docker.containers["mcp-operator"]["Id"]
+        docker.fail_start = {"mcp-operator"}
+        self.assertEqual("ROLLED_BACK", replace_self(docker, IMG2, wait=lambda s: None)["result"])
+        self.assertEqual(before, docker.containers["mcp-operator"]["Id"])
+        self.assertEqual("NOT_STARTED", replace_self(docker, "nextcloud:latest", wait=lambda s: None)["result"])
 
 
 class OperatorCycleTests(unittest.TestCase):

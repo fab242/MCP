@@ -26,7 +26,7 @@ import re
 import time
 from pathlib import Path
 
-from .docker import ALLOWED, DockerError
+from .docker import ALLOWED, HELPER, SELF, DockerError
 
 STATE_KEYS = frozenset(("state_schema", "apply_id", "clients_add", "clients_remove", "containers", "restart"))
 BRIDGE = "mcp-release-bridge"
@@ -34,6 +34,7 @@ _APPLY_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _IMAGE = re.compile(r"ghcr\.io/fab242/[a-z0-9][a-z0-9-]{0,63}@sha256:[0-9a-f]{64}\Z")
+_SELF_IMAGE = re.compile(r"ghcr\.io/fab242/mcp-release-bridge@sha256:[0-9a-f]{64}\Z")
 
 
 class StateError(ValueError):
@@ -63,8 +64,9 @@ def validate_state(doc) -> dict:
             or seen & set(removes)):
         raise StateError("clients_remove")
     containers = doc["containers"]
-    if (type(containers) is not dict or set(containers) - ALLOWED
-            or any(type(v) is not str or not _IMAGE.fullmatch(v) for v in containers.values())):
+    if (type(containers) is not dict or set(containers) - (ALLOWED | {SELF})
+            or any(type(v) is not str or not _IMAGE.fullmatch(v) for v in containers.values())
+            or (SELF in containers and not _SELF_IMAGE.fullmatch(containers[SELF]))):
         raise StateError("containers")
     restart = doc["restart"]
     if type(restart) is not list or set(restart) - ALLOWED or len(set(restart)) != len(restart):
@@ -225,7 +227,7 @@ class Applier:
                     undo.append(("clients", before))
                     clients_changed, changed = True, ["clients"]
             bridge_new = None
-            for name in [BRIDGE] + sorted(set(doc["containers"]) - {BRIDGE}):
+            for name in [BRIDGE] + sorted(set(doc["containers"]) - {BRIDGE, SELF}):
                 image = doc["containers"].get(name)
                 if image is None:
                     continue
@@ -288,4 +290,40 @@ class Applier:
                     pass
             return {"result": "FAILED", "apply_id": doc["apply_id"], "reason": str(exc)[:200],
                     "rolled_back": [step[0] for step in undo]}
-        return {"result": "APPLIED", "apply_id": doc["apply_id"], "changed": changed, "restarted": doc["restart"]}
+        result = {"result": "APPLIED", "apply_id": doc["apply_id"], "changed": changed, "restarted": doc["restart"]}
+        image = doc["containers"].get(SELF)
+        if image is not None:
+            result["self_update"] = self._hand_over(image)
+        return result
+
+    def _hand_over(self, image: str) -> str:
+        """Start the one-shot helper that replaces this operator (it cannot stop itself safely).
+
+        The helper runs from the NEW image, waits until this apply has been recorded,
+        recreates ``mcp-operator`` with its own configuration and only the image changed,
+        and rolls back if the new operator does not run. Everything else is already done."""
+        try:
+            current = self.docker.inspect(SELF)
+            if current is None:
+                return "NO_OPERATOR_CONTAINER"
+            if current["Config"]["Image"] == image:
+                return "UNCHANGED"
+            old = self.docker.inspect(HELPER)
+            if old is not None:
+                if old["State"]["Running"]:
+                    return "HELPER_ALREADY_RUNNING"
+                self.docker.remove(old["Id"])
+            if not self.docker.image_exists(image):
+                self.docker.pull(image, self.registry_auth)
+            helper = self.docker.create(HELPER, {
+                "Image": image, "User": "0:0",
+                "Cmd": ["python", "-m", "tools.mcp_operator", "replace-self", "--image", image],
+                "Labels": {"net.fab242.mcp": "operator-update"},
+                "HostConfig": {"Binds": ["/var/run/docker.sock:/var/run/docker.sock"], "AutoRemove": True,
+                               "NetworkMode": "none", "ReadonlyRootfs": True, "CapDrop": ["ALL"],
+                               "SecurityOpt": ["no-new-privileges"], "PidsLimit": 32,
+                               "Memory": 128 * 1024 * 1024, "Tmpfs": {"/tmp": "rw,noexec,nosuid,size=16m"}}})
+            self.docker.start(helper)
+            return "HANDED_OVER"
+        except (DockerError, OSError, KeyError, TypeError) as exc:
+            return "HAND_OVER_FAILED: " + str(exc)[:120]

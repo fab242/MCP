@@ -10,8 +10,10 @@ Veröffentlichung für Bridge, Weiterleiter und Betriebsdienst.
    Repository); bei Änderung die benötigten Dateien aus dem Tarball holen (Weiterleitung nur zu
    `codeload.github.com`, dorthin ohne Zugangsdaten; nur reguläre Dateien unter festen Pfaden).
 2. Privates HA-App-Repository bauen (`tools/ha_apps_store.py`) und als Git-Repository nur lesend im
-   LAN bereitstellen: `http://<unraid>:8767/ha-apps.git` (kein git-Programm, nur Standardbibliothek;
-   Git-„dumb HTTP“, mit echtem `git clone`/`git pull` getestet).
+   LAN bereitstellen: `http://<unraid>:8767/ha-apps.git` (kein git-Programm, nur Standardbibliothek).
+   Seit U8c spricht der Server das **smarte** Protokoll (`git-upload-pack`, nur Lesen), weil der
+   HA-Supervisor mit `--depth=1` klont; getestet mit genau dessen Befehlszeile plus `fetch --depth=1`
+   und `reset --hard`. Kein `git-receive-pack`.
 3. `ops/unraid/state.json` mit neuer `apply_id` genau einmal übernehmen (Merge = Freigabe):
    - `clients_add`/`clients_remove`: Bridge-Clients additiv per Fingerabdruck (SHA-256 des Tokens);
      nicht genannte Einträge bleiben, Sicherung unter `/data/backups/`.
@@ -29,7 +31,12 @@ Veröffentlichung für Bridge, Weiterleiter und Betriebsdienst.
 - Schreibrecht auf `fab242/MCP` wird damit zum Steuerkanal. Ausführer installieren trotzdem nur
   signierte Releases; Container nur mit gepinnten eigenen Images.
 - Läuft als root im Container (`--user 0`; Docker-Socket, Besitzer/Rechte von `clients.json` bleiben erhalten). Die Bridge selbst läuft weiter als 10001.
-- Kein Selbst-Update: Das Image von `mcp-operator` selbst ist nicht in der Allowlist.
+- **Selbst-Update (U8c):** Nennt `ops/unraid/state.json` unter `containers` ein neues Image für
+  `mcp-operator` (nur `ghcr.io/fab242/mcp-release-bridge@sha256:…`), startet der Betriebsdienst nach allen
+  anderen Schritten den Einmal-Helfer `mcp-operator-update` aus dem neuen Image
+  (`python -m tools.mcp_operator replace-self --image …`, nur Docker-Socket, kein Netz). Der Helfer
+  wartet, bis die Übernahme verbucht ist, erstellt `mcp-operator` mit gleicher Konfiguration und neuem
+  Image neu, behält den alten als `mcp-operator-prev` und rollt bei Fehlern zurück.
 
 ## Einmalige Einrichtung: `bootstrap` (U8b)
 Ein einziger Einmal-Container aus dem **neuen** Bridge-Image übernimmt die Umstellung
