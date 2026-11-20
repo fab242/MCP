@@ -1,0 +1,12 @@
+{
+  "state_schema": 1,
+  "apply_id": "2026-11-20-erstlauf",
+  "clients_add": [
+    {"sha256": "0000000000000000000000000000000000000000000000000000000000000000", "projects": ["sdui-ha"]}
+  ],
+  "clients_remove": [],
+  "containers": {
+    "mcp-release-bridge": "ghcr.io/fab242/mcp-release-bridge@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "restart": []
+}
