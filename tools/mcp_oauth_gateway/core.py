@@ -28,6 +28,7 @@ from urllib.parse import urlencode, urlsplit
 
 CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
 ALLOWED_REDIRECT_URIS = (CLAUDE_REDIRECT_URI,)
+OPENCODE_REDIRECT_PATH = "/callback"
 SCOPE = "mcp:read"
 ACCESS_TTL = 3600
 CODE_TTL = 60
@@ -145,6 +146,14 @@ class Config:
     listen_host: str = "127.0.0.1"
     listen_port: int = 8080
     planner_token: str = ""
+    opencode_redirect_uri: str = ""
+
+    @property
+    def allowed_redirect_uris(self) -> tuple:
+        """Fixed claude.ai callback plus the optional OpenCode loopback callback."""
+        if self.opencode_redirect_uri:
+            return (CLAUDE_REDIRECT_URI, self.opencode_redirect_uri)
+        return (CLAUDE_REDIRECT_URI,)
 
     @property
     def resource(self) -> str:
@@ -180,6 +189,22 @@ def _public_base(value: str) -> str:
     return "https://" + host
 
 
+def _opencode_redirect(value: str) -> str:
+    """Exactly one loopback callback for OpenCode, never a wildcard."""
+    if not isinstance(value, str) or len(value) > 256:
+        raise ConfigError("OAUTH_OPENCODE_REDIRECT_URI invalid")
+    parts = urlsplit(value)
+    host = parts.hostname or ""
+    if (parts.scheme != "http" or host not in ("127.0.0.1", "localhost")
+            or parts.path != OPENCODE_REDIRECT_PATH or parts.query or parts.fragment
+            or parts.username or parts.password or parts.port is None
+            or not 1024 <= parts.port <= 65535
+            or parts.netloc != host + ":" + str(parts.port)):
+        raise ConfigError("OAUTH_OPENCODE_REDIRECT_URI must be "
+                          "http://127.0.0.1:<port>/callback or http://localhost:<port>/callback")
+    return value
+
+
 def load_config(env=None) -> Config:
     env = os.environ if env is None else env
     try:
@@ -211,8 +236,11 @@ def load_config(env=None) -> Config:
                 or not planner_token.isascii() or not planner_token.isprintable()
                 or hmac.compare_digest(planner_token.encode("utf-8"), token.encode("utf-8"))):
             raise ConfigError("PLANNER_MCP_TOKEN must have at least 32 bytes and differ from the unraid token")
+    opencode_redirect = env.get("OAUTH_OPENCODE_REDIRECT_URI", "")
+    if opencode_redirect:
+        opencode_redirect = _opencode_redirect(opencode_redirect)
     return Config(_public_base(env.get("OAUTH_PUBLIC_BASE_URL", "")), key, stored,
-                  state_db, token, host, port, planner_token)
+                  state_db, token, host, port, planner_token, opencode_redirect)
 
 
 # --- refresh token store ------------------------------------------------------
@@ -376,8 +404,8 @@ class Gateway:
         if (not isinstance(uris, list) or not uris or len(uris) > 4
                 or not all(isinstance(u, str) for u in uris)):
             raise OAuthError("invalid_redirect_uri", "redirect_uris required")
-        if any(u not in ALLOWED_REDIRECT_URIS for u in uris):
-            raise OAuthError("invalid_redirect_uri", "only the claude.ai callback is allowed")
+        if any(u not in self.config.allowed_redirect_uris for u in uris):
+            raise OAuthError("invalid_redirect_uri", "redirect_uri not allowed")
         method = meta.get("token_endpoint_auth_method", "none")
         if method != "none":
             raise OAuthError("invalid_client_metadata", "only public clients (none) are supported")
@@ -409,7 +437,7 @@ class Gateway:
         if client is None:
             raise AuthorizeError("invalid_client", "Unbekannter Client.")
         redirect = params.get("redirect_uri")
-        if redirect not in client["r"] or redirect not in ALLOWED_REDIRECT_URIS:
+        if redirect not in client["r"] or redirect not in self.config.allowed_redirect_uris:
             raise AuthorizeError("invalid_request", "Unzulässige Redirect-URI.")
         state = params.get("state")
         if state is not None and (not isinstance(state, str) or len(state) > 512):

@@ -18,7 +18,7 @@ claude.ai ──HTTPS──▶ Tailscale Funnel ──▶ mcp-oauth-gateway (127
 
 - **Standard library only.** No new dependencies and no new image. It runs in the already pinned `python:3.12-slim-bookworm@sha256:935c3c…` with the source of a merged commit mounted read-only and verified by SHA-256.
 - **Exactly one approver.** Authorization requires a long passphrase, stored only as a scrypt hash (`hash-passphrase`). After 5 failures, the approval endpoint is locked for 15 minutes.
-- **Redirects** go only to `https://claude.ai/api/mcp/auth_callback`, a fixed constant. Errors are never redirected to an unverified target.
+- **Redirects** go only to `https://claude.ai/api/mcp/auth_callback` and, only when `OAUTH_OPENCODE_REDIRECT_URI` is explicitly set, to exactly one loopback callback of the form `http://127.0.0.1:<port>/callback` (or `localhost`). There is no wildcard. Errors are never redirected to an unverified target.
 - **PKCE S256 is mandatory.** Authorization codes are single-use and expire after 60 s. The `iss` parameter is included in the authorization response.
 - **Dynamic client registration is stateless.** The `client_id` is HMAC-signed. Registration grants nothing without the passphrase, and only public clients (`none`) are accepted.
 - **Access tokens** are HMAC-signed, expire after 1 h and are bound to `<public base>/mcp` and the scope `mcp:read`.
@@ -42,6 +42,7 @@ claude.ai ──HTTPS──▶ Tailscale Funnel ──▶ mcp-oauth-gateway (127
 | `UNRAID_READONLY_MCP_TOKEN` | the existing upstream bearer of the read-only MCP |
 | `OAUTH_LISTEN_HOST` / `OAUTH_LISTEN_PORT` | default `127.0.0.1` / `8080` |
 | `PLANNER_MCP_TOKEN` | optional; enables the second resource `/planner/mcp` (see below); at least 32 bytes, must differ from `UNRAID_READONLY_MCP_TOKEN` |
+| `OAUTH_OPENCODE_REDIRECT_URI` | optional; exactly one `http://127.0.0.1:<port>/callback` or `http://localhost:<port>/callback`, port 1024–65535; enables OpenCode sign-in and is otherwise unset |
 
 Start command: `python -m tools.mcp_oauth_gateway serve`.
 
@@ -59,6 +60,27 @@ The gateway serves up to two protected resources, each with its own audience, me
 - Metadata: `/.well-known/oauth-protected-resource` (and `/mcp`) for the Unraid MCP, `/.well-known/oauth-protected-resource/planner/mcp` for the planner. `WWW-Authenticate` points to the metadata of the requested resource.
 - The upstream bearer of one resource is never sent to the other. One approval (passphrase) covers exactly one resource, so each connector (claude.ai, ChatGPT) is approved separately.
 - Connector URL for the planner: `https://<host>/planner/mcp`. Updating the running gateway (new source, `PLANNER_MCP_TOKEN` in `gateway.env`, restart) is a separate live step (U2e).
+
+## OpenCode client (optional, off by default)
+
+OpenCode uses dynamic client registration and a loopback redirect. The gateway accepts that redirect only when `OAUTH_OPENCODE_REDIRECT_URI` names the exact callback; without it, registration and authorization with a loopback URI are rejected.
+
+Use a fixed unprivileged port so the registered URI stays exact:
+
+```jsonc
+{
+  "type": "remote",
+  "url": "https://<host>/planner/mcp",
+  "oauth": {
+    "redirect_uri": "http://127.0.0.1:19876/callback",
+    "callback_port": 19876
+  }
+}
+```
+
+Enable the server only after the gateway runs with the matching `OAUTH_OPENCODE_REDIRECT_URI`, then use `/mcps`, select the server and approve with the passphrase. Each resource (`/mcp`, `/planner/mcp`) is approved separately. OpenCode stores the OAuth credentials outside the configuration; no bearer is written to `opencode.jsonc`.
+
+The loopback listener is reachable only from the same host. Keep the port unprivileged and closed externally; the passphrase remains the approval gate. Updating the running gateway and Funnel path is a separate live step.
 
 ## Rollback
 

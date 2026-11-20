@@ -231,6 +231,48 @@ class AuthorizeTests(GatewayCase):
         self.assertIn("code=", self.gw.approve(params, PASS))
 
 
+class OpenCodeRedirectTests(GatewayCase):
+    URI = "http://127.0.0.1:19876/callback"
+
+    def gateway(self):
+        config = load_config(env(OAUTH_STATE_DB=self.tmp.name + "/opencode.sqlite3",
+                                 OAUTH_OPENCODE_REDIRECT_URI=self.URI))
+        return Gateway(config, now=self.clock)
+
+    def test_config_validation(self):
+        self.assertEqual(load_config(env(OAUTH_OPENCODE_REDIRECT_URI=self.URI)).opencode_redirect_uri,
+                         self.URI)
+        for bad in ("https://127.0.0.1:19876/callback",
+                    "http://192.168.0.5:19876/callback",
+                    "http://127.0.0.1:80/callback",
+                    "http://127.0.0.1:19876/other",
+                    "http://127.0.0.1:19876/callback?x=1",
+                    "http://user@127.0.0.1:19876/callback"):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                load_config(env(OAUTH_OPENCODE_REDIRECT_URI=bad))
+
+    def test_loopback_is_rejected_without_explicit_configuration(self):
+        with self.assertRaises(OAuthError):
+            self.gw.register(json.dumps({"redirect_uris": [self.URI]}).encode())
+
+    def test_configured_loopback_registers_and_completes_flow(self):
+        gw = self.gateway()
+        cid = gw.register(json.dumps({"redirect_uris": [self.URI]}).encode())["client_id"]
+        verifier, challenge = pkce()
+        params = {"client_id": cid, "redirect_uri": self.URI, "response_type": "code",
+                  "code_challenge": challenge, "code_challenge_method": "S256",
+                  "state": "st-opencode", "scope": core.SCOPE, "resource": BASE + "/mcp"}
+        location = gw.approve(params, PASS)
+        self.assertTrue(location.startswith(self.URI + "?"))
+        self.assertEqual(parse_qs(urlsplit(location).query)["state"], ["st-opencode"])
+        code = parse_qs(urlsplit(location).query)["code"][0]
+        out = gw.token({"grant_type": "authorization_code", "code": code, "client_id": cid,
+                        "redirect_uri": self.URI, "code_verifier": verifier})
+        self.assertTrue(out["access_token"])
+        with self.assertRaises(AuthorizeError):
+            gw.validate_authorize(dict(params, redirect_uri="http://127.0.0.1:19877/callback"))
+
+
 class TokenTests(GatewayCase):
     def test_full_code_exchange_and_single_use(self):
         cid = self.client()
