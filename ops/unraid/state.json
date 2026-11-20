@@ -1,10 +1,19 @@
 {
   "state_schema": 1,
-  "apply_id": "2026-11-20-operator-u8e",
-  "clients_add": [],
+  "apply_id": "2026-11-20-spotify-flex-app",
+  "clients_add": [
+    {"sha256": "f3058520669a0c70c88828a5fec5774280228986e5abfd5837dd0a03ed9bc228", "projects": ["sdui-ha", "ha-spotify-flex-app"]}
+  ],
   "clients_remove": [],
-  "containers": {
-    "mcp-operator": "ghcr.io/fab242/mcp-release-bridge@sha256:87c30b62d59b91b272173c08a95fe62620b67d2213876495d6d380488839d72f"
-  },
-  "restart": []
+  "containers": {},
+  "restart": [],
+  "projects_add": [
+    {
+      "project": "ha-spotify-flex-app",
+      "repository": "fab242/ha-spotify-flex-app",
+      "workflow": ".github/workflows/release.yml",
+      "event": "workflow_dispatch",
+      "max_asset_bytes": 8388608
+    }
+  ]
 }
