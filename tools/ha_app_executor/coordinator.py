@@ -1,4 +1,4 @@
-"""Durable install/rollback transaction for the fixed target local_sdui_ha.
+"""Durable install/rollback transaction for the active app target (targets.py; default local_sdui_ha).
 
 The coordinator binds one owner pin, the verified package, the app backup, the
 previous source folder and the Supervisor jobs to one operation identifier.
@@ -20,14 +20,16 @@ import uuid
 from tools.ha_executor.core import ExecutorError
 from .core import DIGEST, Pin, Policy, VERSION, check_candidate, verify_archive
 from .source_swap import (
-    LIVE_NAME, SourceSwap, SwapJournal, archive_tree, files_digest, live_relative, slug_folders,
+    SourceSwap, SwapJournal, archive_tree, files_digest, live_relative, slug_folders,
     tar_digest, tar_files, tree_digest,
 )
 from . import source_swap
 from .state import StateStore
 from .supervisor import TERMINAL_PHASES, JournaledSupervisor, SupervisorJournal, identifier
 
+# Active target (targets.use() switches OPS_DIRECTORY, POLICY and MAX_POLLS).
 OPS_DIRECTORY = "/data/ops"
+MAX_POLLS = 720  # 5 s each: 60 minutes, the rest via resolve
 # Owner-side policy for sdui-ha 1.0.15 on the aarch64 host (Dockerfile pinnt die Basisimages selbst, siehe SDUI#18). Changing it requires a reviewed PR.
 POLICY = Policy(
     architecture="aarch64",
@@ -90,11 +92,11 @@ def _private_directory(path):
 
 
 class Coordinator:
-    def __init__(self, client, *, wait=time.sleep, poll_seconds=5, max_polls=720):
+    def __init__(self, client, *, wait=time.sleep, poll_seconds=5, max_polls=None):
         self.client = client
         self.wait = wait
         self.poll_seconds = poll_seconds
-        self.max_polls = max_polls
+        self.max_polls = MAX_POLLS if max_polls is None else max_polls
         from . import supervisor
         _private_directory(supervisor.TARGET_STATE_DIRECTORY)
         self.ops = _private_directory(OPS_DIRECTORY)
@@ -105,7 +107,7 @@ class Coordinator:
         files = self._verify(candidate, archive, pin)
         info = self.client.app_info()
         folders = slug_folders()
-        live_tree = tree_digest(Path(source_swap.ADDONS_LOCAL) / LIVE_NAME)
+        live_tree = tree_digest(Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME)
         identical = (info["version"] == pin.version and folders == [live_relative()]
                      and live_tree == files_digest(files))
         return {"result": "IDENTICAL" if identical else "DIFFERENT",
@@ -158,7 +160,7 @@ class Coordinator:
             raise ExecutorError("install_precondition")
         if slug_folders() != [live_relative()]:
             raise ExecutorError("slug_ambiguous")
-        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         operation_id = uuid.uuid4().hex
         directory = _private_directory(self.ops / operation_id)
         for name in ("tx", "backup", "update", "restore", "swap", "swap-back"):
@@ -190,7 +192,7 @@ class Coordinator:
 
     def _advance_install(self, journal, state, pin, files):
         directory = self.ops / state["operation_id"]
-        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         if state["phase"] == "PREPARED":
             job = self._job(directory / "backup", "backup", pin, None)
             if job["result"] != "JOB_SUCCEEDED":
@@ -289,7 +291,7 @@ class Coordinator:
             raise ExecutorError("approval_required")
         journal = self._journal(operation_id)
         directory = self.ops / operation_id
-        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         with self.active.lock():
             if self.active.read().get("operation_id") != operation_id:
                 raise ExecutorError("operation_not_active")
@@ -346,7 +348,7 @@ class Coordinator:
     def _rollback_preconditions(self, state):
         """Checked before anything changes; refuses rather than swapping under a running job."""
         directory = self.ops / state["operation_id"]
-        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         if self._job_state(directory / "update") not in ("EMPTY", "JOB_SUCCEEDED", "JOB_FAILED"):
             raise ExecutorError("update_unresolved")
         if tree_digest(live) != state["package_tree"]:
@@ -381,7 +383,7 @@ class Coordinator:
 
     def _advance_rollback(self, journal, state):
         directory = self.ops / state["operation_id"]
-        live = Path(source_swap.ADDONS_LOCAL) / LIVE_NAME
+        live = Path(source_swap.ADDONS_LOCAL) / source_swap.LIVE_NAME
         # The restore journal binds to this transaction; only the version field is
         # semantically checked (backup must contain the previous version). Commit and
         # digest identify the transaction's package, not the provenance of 1.0.13.

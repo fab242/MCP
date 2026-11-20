@@ -22,7 +22,7 @@ BRIDGE_TOKEN = "b" * 40
 
 
 def options(**changes):
-    value = {"action": "check", "version": "1.0.14", "source_commit": "a" * 40,
+    value = {"action": "check", "target": "sdui-ha", "version": "1.0.14", "source_commit": "a" * 40,
              "digest": "sha256:" + "c" * 64, "operation_id": "", "bridge_url": "http://192.0.2.1:8766",
              "bridge_token": BRIDGE_TOKEN}
     value.update(changes)

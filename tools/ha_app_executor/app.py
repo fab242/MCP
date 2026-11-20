@@ -2,8 +2,10 @@
 
 Options (/data/options.json, set by the owner in the app's configuration tab):
   action          auto (default) | check | install | rollback | abandon | resolve | status
-                  auto: fetch the owner-approved job from the bridge (ops/jobs/sdui-ha.json
-                  in fab242/MCP, U8a) and act on it; nothing else has to be typed in
+                  auto: for every target (targets.py) fetch the owner-approved job from the
+                  bridge (ops/jobs/<project>.json in fab242/MCP, U8a) and act on it; projects
+                  the bridge does not allow for this client are skipped; nothing has to be typed in
+  target          sdui-ha (default) | ha-spotify-flex-app: the target of a manual action
   version, source_commit, digest   the owner's pin (check/install); the pin is the approval
   operation_id    the transaction to roll back, abandon or resolve (rollback/abandon/resolve)
   bridge_url      http://<host>:<port> of the bridge forwarder (check/install)
@@ -26,14 +28,15 @@ import sys
 from tools.ha_executor.client import BridgeClient
 from tools.ha_executor.core import ExecutorError
 from tools.ha_executor.jobs import READ_ONLY_ACTIONS, JobLedger, self_token, validate_job
+from . import core, targets
 from .coordinator import Coordinator
-from .core import PROJECT, Pin
+from .core import Pin
 from .supervisor import SupervisorClient
 
 ACTIONS = ("auto", "check", "install", "rollback", "abandon", "resolve", "status")
 JOB_ACTIONS = ("check", "install", "rollback", "abandon", "resolve", "status")
 DATA_DIR = "/data"
-OPTION_KEYS = {"action", "version", "source_commit", "digest", "operation_id", "bridge_url", "bridge_token"}
+OPTION_KEYS = {"action", "target", "version", "source_commit", "digest", "operation_id", "bridge_url", "bridge_token"}
 OPERATION = re.compile(r"[0-9a-f]{32}\Z")
 
 
@@ -45,7 +48,7 @@ def load_options(path):
         raise ExecutorError("options_unreadable") from None
     if (type(options) is not dict or set(options) != OPTION_KEYS
             or any(type(value) is not str for value in options.values())
-            or options["action"] not in ACTIONS):
+            or options["action"] not in ACTIONS or options["target"] not in targets.NAMES):
         raise ExecutorError("options_invalid")
     return options
 
@@ -58,22 +61,48 @@ def bridge_credentials(options, data_dir):
     return token, {"bridge_client_sha256": fingerprint}
 
 
-def run_auto(options, coordinator, bridge_factory, data_dir):
+def run_auto(options, coordinator_factory, client, bridge_factory, data_dir):
+    """Every target in a fixed order; one result entry per target that has a job."""
     token, extra = bridge_credentials(options, data_dir)
+    jobs, refused = [], 0
     try:
-        return _run_job(options, coordinator, bridge_factory(options["bridge_url"], token), data_dir, extra)
+        bridge = bridge_factory(options["bridge_url"], token)
     except ExecutorError as exc:
+        return dict(extra, result="FAILED", reason=exc.code, jobs=[])
+    for name in targets.NAMES:
+        with targets.use(name):
+            entry = {"project": name}
+            try:
+                found = bridge.job(core.PROJECT)
+                if found is None:
+                    continue
+                entry.update(_run_job(found, coordinator_factory(client), bridge, data_dir))
+            except ExecutorError as exc:
+                if exc.code == "bridge_forbidden":
+                    refused += 1  # this client is not allowed for that project
+                    continue
+                entry.update(result="FAILED", reason=exc.code)
+            jobs.append(entry)
+    results = [entry.get("result") for entry in jobs]
+    if not jobs and refused == len(targets.NAMES):
         # Keep the fingerprint in the output: a not-yet-registered client is refused by
         # the bridge, and the owner needs exactly this hash to register it.
-        return dict(extra, result="FAILED", reason=exc.code)
+        return dict(extra, result="FAILED", reason="bridge_forbidden", jobs=[])
+    if any(r in _FAILED for r in results):
+        overall = "FAILED"
+    elif any(r in ("PENDING", "UNKNOWN") for r in results):
+        overall = "PENDING"
+    else:
+        overall = "AUTO_DONE" if jobs else "NO_JOB"
+    return dict(extra, result=overall, jobs=jobs)
 
 
-def _run_job(options, coordinator, bridge, data_dir, extra):
-    found = bridge.job(PROJECT)
-    if found is None:
-        return dict(extra, result="NO_JOB")
-    job = validate_job(found[0], PROJECT, JOB_ACTIONS)
-    extra["job_id"] = job["job_id"]
+_FAILED = {"FAILED", "STOPPED", "JOB_FAILED", "VERIFY_FAILED"}
+
+
+def _run_job(found, coordinator, bridge, data_dir):
+    job = validate_job(found[0], core.PROJECT, JOB_ACTIONS)
+    extra = {"job_id": job["job_id"]}
     ledger = JobLedger(data_dir)
     if job["action"] not in READ_ONLY_ACTIONS and ledger.done(job["job_id"]):
         return dict(extra, result="ALREADY_DONE")
@@ -90,7 +119,7 @@ def _run_job(options, coordinator, bridge, data_dir, extra):
         candidate = found[1]
         if type(candidate) is not dict:
             raise ExecutorError("candidate_invalid")
-        archive = bridge.artifact(PROJECT, pin.version)
+        archive = bridge.artifact(core.PROJECT, pin.version)
         if action == "check":
             result = coordinator.check(candidate, archive, pin)
         else:
@@ -105,11 +134,16 @@ def _run_job(options, coordinator, bridge, data_dir, extra):
 def run(options, *, supervisor_token, bridge_factory=None, coordinator_factory=None, data_dir=None):
     bridge_factory = bridge_factory or BridgeClient
     coordinator_factory = coordinator_factory or Coordinator
-    coordinator = coordinator_factory(SupervisorClient(supervisor_token, timeout=60))
+    client = SupervisorClient(supervisor_token, timeout=60)
+    data_dir = data_dir or os.environ.get("EXECUTOR_DATA_DIR", DATA_DIR)
+    if options["action"] == "auto":
+        return run_auto(options, coordinator_factory, client, bridge_factory, data_dir)
+    with targets.use(options["target"]):
+        return _run_manual(options, coordinator_factory(client), bridge_factory, data_dir)
+
+
+def _run_manual(options, coordinator, bridge_factory, data_dir):
     action = options["action"]
-    if action == "auto":
-        return run_auto(options, coordinator, bridge_factory,
-                        data_dir or os.environ.get("EXECUTOR_DATA_DIR", DATA_DIR))
     if action == "status":
         return coordinator.status()
     if action in ("rollback", "abandon", "resolve"):
@@ -122,10 +156,10 @@ def run(options, *, supervisor_token, bridge_factory=None, coordinator_factory=N
             return coordinator.resolve(options["operation_id"], approved=True)
         return coordinator.abandon(options["operation_id"], approved=True)
     pin = Pin(options["version"], options["source_commit"], options["digest"])
-    token, _extra = bridge_credentials(options, data_dir or os.environ.get("EXECUTOR_DATA_DIR", DATA_DIR))
+    token, _extra = bridge_credentials(options, data_dir)
     bridge = bridge_factory(options["bridge_url"], token)
-    candidate = bridge.candidate(PROJECT)
-    archive = bridge.artifact(PROJECT, pin.version)
+    candidate = bridge.candidate(core.PROJECT)
+    archive = bridge.artifact(core.PROJECT, pin.version)
     if action == "check":
         return coordinator.check(candidate, archive, pin)
     return coordinator.install(candidate, archive, pin, approved=True)
@@ -134,6 +168,7 @@ def run(options, *, supervisor_token, bridge_factory=None, coordinator_factory=N
 _ECHO = {"result", "reason", "phase", "operation_id", "backup_id", "previous_version",
          "restored_version", "installed_version", "state", "slug_folders", "active_operation",
          "stopped", "active", "job_id", "job_action", "bridge_client_sha256"}
+_JOB_ECHO = (_ECHO - {"bridge_client_sha256"}) | {"project"}
 
 
 def main():
@@ -143,9 +178,12 @@ def main():
         output["action"] = options["action"]
         result = run(options, supervisor_token=os.environ.get("SUPERVISOR_TOKEN", ""))
         output.update({key: value for key, value in result.items() if key in _ECHO})
+        if type(result.get("jobs")) is list:
+            output["jobs"] = [{key: value for key, value in entry.items() if key in _JOB_ECHO}
+                              for entry in result["jobs"]]
         result = output.get("result")
         if result in ("IDENTICAL", "DIFFERENT", "INSTALLED", "ROLLED_BACK", "ABANDONED", "IDLE",
-                      "NO_JOB", "ALREADY_DONE", "ALREADY_INSTALLED"):
+                      "NO_JOB", "ALREADY_DONE", "ALREADY_INSTALLED", "AUTO_DONE"):
             code = 0
         elif result in ("PENDING", "UNKNOWN"):
             code = 2   # unresolved: rerun later, nothing is resubmitted

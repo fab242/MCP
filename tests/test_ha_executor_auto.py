@@ -135,21 +135,22 @@ class FakeCoordinator:
 
 class FakeBridge:
     served = None
+    project = "sdui-ha"
     tokens = []
 
     def __init__(self, url, token):
         FakeBridge.tokens.append(token)
 
     def job(self, project):
-        assert project == "sdui-ha"
-        return FakeBridge.served
+        assert project in ("sdui-ha", "ha-spotify-flex-app")
+        return FakeBridge.served if project == FakeBridge.project else None
 
     def artifact(self, project, version):
         return b"zip"
 
 
 def app_options(**changes):
-    value = {"action": "auto", "version": "", "source_commit": "", "digest": "", "operation_id": "",
+    value = {"action": "auto", "target": "sdui-ha", "version": "", "source_commit": "", "digest": "", "operation_id": "",
              "bridge_url": "http://192.0.2.1:8766", "bridge_token": ""}
     value.update(changes)
     return value
@@ -158,6 +159,7 @@ def app_options(**changes):
 class AppAutoTests(unittest.TestCase):
     def setUp(self):
         FakeCoordinator.calls, FakeCoordinator.install_result, FakeBridge.tokens = [], "INSTALLED", []
+        FakeBridge.project = "sdui-ha"
         self.data = DataDir(self).path
 
     def run_app(self, served, **options):
@@ -165,28 +167,51 @@ class AppAutoTests(unittest.TestCase):
         return app.run(app_options(**options), supervisor_token="s" * 40, bridge_factory=FakeBridge,
                        coordinator_factory=FakeCoordinator, data_dir=self.data)
 
+    def one(self, served, **options):
+        result = self.run_app(served, **options)
+        self.assertEqual(1, len(result["jobs"]))
+        return result, result["jobs"][0]
+
     def test_no_job_does_nothing(self):
         result = self.run_app(None)
-        self.assertEqual("NO_JOB", result["result"])
+        self.assertEqual(("NO_JOB", []), (result["result"], result["jobs"]))
         self.assertEqual([], FakeCoordinator.calls)
 
     def test_install_job_runs_once_with_own_token(self):
-        first = self.run_app((job(), {"candidate": 1}))
-        self.assertEqual(("INSTALLED", "job-sdui-ha-1", "install"),
-                         (first["result"], first["job_id"], first["job_action"]))
+        result, first = self.one((job(), {"candidate": 1}))
+        self.assertEqual(("AUTO_DONE", "sdui-ha", "INSTALLED", "job-sdui-ha-1", "install"),
+                         (result["result"], first["project"], first["result"], first["job_id"], first["job_action"]))
         own, fingerprint = self_token(self.data)
         self.assertEqual(FakeBridge.tokens, [own])
-        self.assertEqual(first["bridge_client_sha256"], fingerprint)
-        second = self.run_app((job(), {"candidate": 1}))
-        self.assertEqual("ALREADY_DONE", second["result"])
+        self.assertEqual(result["bridge_client_sha256"], fingerprint)
+        self.assertEqual("ALREADY_DONE", self.one((job(), {"candidate": 1}))[1]["result"])
         self.assertEqual([("install", "1.0.16", True)], FakeCoordinator.calls)
+
+    def test_spotify_job_runs_under_its_own_target(self):
+        from tools.ha_app_executor import core, coordinator, source_swap
+        seen = []
+
+        class Recording(FakeCoordinator):
+            def install(self, candidate, archive, pin, approved=False):
+                seen.append((core.PROJECT, core.SLUG, source_swap.LIVE_NAME, coordinator.OPS_DIRECTORY))
+                return super().install(candidate, archive, pin, approved)
+        FakeBridge.project = "ha-spotify-flex-app"
+        FakeBridge.served = (job(project="ha-spotify-flex-app", job_id="job-spotify-1", version="1.17.6"), {})
+        result = app.run(app_options(), supervisor_token="s" * 40, bridge_factory=FakeBridge,
+                         coordinator_factory=Recording, data_dir=self.data)
+        self.assertEqual(("AUTO_DONE", "ha-spotify-flex-app", "INSTALLED"),
+                         (result["result"], result["jobs"][0]["project"], result["jobs"][0]["result"]))
+        self.assertEqual([("ha-spotify-flex-app", "local_spotify_flex", "spotify_flex", "/data/ops-ha-spotify-flex-app")], seen)
+        self.assertEqual(("sdui-ha", "local_sdui_ha", "sdui_ha", "/data/ops"),
+                         (core.PROJECT, core.SLUG, source_swap.LIVE_NAME, coordinator.OPS_DIRECTORY))
 
     def test_pending_install_is_not_recorded_and_resumes(self):
         FakeCoordinator.install_result = "PENDING"
-        self.assertEqual("PENDING", self.run_app((job(), {}))["result"])
+        result, entry = self.one((job(), {}))
+        self.assertEqual(("PENDING", "PENDING"), (result["result"], entry["result"]))
         FakeCoordinator.install_result = "INSTALLED"
-        self.assertEqual("INSTALLED", self.run_app((job(), {}))["result"])
-        self.assertEqual("ALREADY_DONE", self.run_app((job(), {}))["result"])
+        self.assertEqual("INSTALLED", self.one((job(), {}))[1]["result"])
+        self.assertEqual("ALREADY_DONE", self.one((job(), {}))[1]["result"])
         self.assertEqual(2, len(FakeCoordinator.calls))
 
     def test_check_repeats_and_operations_use_the_job_operation_id(self):
@@ -204,45 +229,60 @@ class AppAutoTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, "bridge_token")))
         for bad in ((job(project="Delivery"), {}), (job(), None), (dict(job(), extra=1), {}),
                     (job(action="rollback", job_id="job-sdui-noop"), None)):
-            result = self.run_app(bad)
-            self.assertEqual("FAILED", result["result"])
-            self.assertTrue(result["reason"])
+            result, entry = self.one(bad)
+            self.assertEqual(("FAILED", "FAILED"), (result["result"], entry["result"]))
+            self.assertTrue(entry["reason"])
         self.assertEqual([], FakeCoordinator.calls)
+        with self.assertRaises(ExecutorError):
+            app.load_options("/nonexistent")
+
+    def test_unknown_target_option_is_refused(self):
+        path = os.path.join(self.data, "options.json")
+        for bad in ("other", ""):
+            with open(path, "w") as handle:
+                json.dump(app_options(target=bad), handle)
+            with self.assertRaises(ExecutorError):
+                app.load_options(path)
+
+    def main_line(self, bridge):
+        options_path = os.path.join(self.data, "options.json")
+        with open(options_path, "w") as handle:
+            json.dump(app_options(), handle)
+        output = io.StringIO()
+        env = {"EXECUTOR_OPTIONS_FILE": options_path, "SUPERVISOR_TOKEN": "s" * 40, "EXECUTOR_DATA_DIR": self.data}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
+                mock.patch.object(app, "Coordinator", FakeCoordinator), mock.patch.object(app, "BridgeClient", bridge):
+            code = app.main()
+        token, fingerprint = self_token(self.data)
+        self.assertNotIn(token, output.getvalue())
+        return code, json.loads(output.getvalue()), fingerprint
+
+    def test_main_prints_fingerprint_never_the_token(self):
+        FakeBridge.served = (job(), {})
+        code, line, fingerprint = self.main_line(FakeBridge)
+        self.assertEqual(0, code)
+        self.assertEqual((line["result"], line["bridge_client_sha256"]), ("AUTO_DONE", fingerprint))
+        self.assertEqual(line["jobs"], [{"project": "sdui-ha", "result": "INSTALLED", "job_id": "job-sdui-ha-1",
+                                         "job_action": "install", "operation_id": "d" * 32}])
 
     def test_refused_client_still_reports_its_fingerprint(self):
         class Refusing(FakeBridge):
             def job(self, project):
                 raise ExecutorError("bridge_forbidden")
-        options_path = os.path.join(self.data, "options.json")
-        with open(options_path, "w") as handle:
-            json.dump(app_options(), handle)
-        output = io.StringIO()
-        env = {"EXECUTOR_OPTIONS_FILE": options_path, "SUPERVISOR_TOKEN": "s" * 40, "EXECUTOR_DATA_DIR": self.data}
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
-                mock.patch.object(app, "Coordinator", FakeCoordinator), mock.patch.object(app, "BridgeClient", Refusing):
-            self.assertEqual(1, app.main())
-        line = json.loads(output.getvalue())
-        token, fingerprint = self_token(self.data)
-        self.assertNotIn(token, output.getvalue())
-        self.assertEqual((line["result"], line["reason"], line["bridge_client_sha256"]),
-                         ("FAILED", "bridge_forbidden", fingerprint))
+        code, line, fingerprint = self.main_line(Refusing)
+        self.assertEqual(1, code)
+        self.assertEqual((line["result"], line["reason"], line["bridge_client_sha256"], line["jobs"]),
+                         ("FAILED", "bridge_forbidden", fingerprint, []))
         self.assertEqual([], FakeCoordinator.calls)
 
-    def test_main_prints_fingerprint_never_the_token(self):
-        options_path = os.path.join(self.data, "options.json")
-        with open(options_path, "w") as handle:
-            json.dump(app_options(), handle)
-        FakeBridge.served = (job(), {})
-        output = io.StringIO()
-        env = {"EXECUTOR_OPTIONS_FILE": options_path, "SUPERVISOR_TOKEN": "s" * 40, "EXECUTOR_DATA_DIR": self.data}
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
-                mock.patch.object(app, "Coordinator", FakeCoordinator), mock.patch.object(app, "BridgeClient", FakeBridge):
-            self.assertEqual(0, app.main())
-        line = json.loads(output.getvalue())
-        token, fingerprint = self_token(self.data)
-        self.assertNotIn(token, output.getvalue())
-        self.assertEqual((line["result"], line["bridge_client_sha256"], line["job_id"]),
-                         ("INSTALLED", fingerprint, "job-sdui-ha-1"))
+    def test_client_allowed_for_one_project_only_is_fine(self):
+        class SduiOnly(FakeBridge):
+            def job(self, project):
+                if project != "sdui-ha":
+                    raise ExecutorError("bridge_forbidden")
+                return None
+        code, line, _ = self.main_line(SduiOnly)
+        self.assertEqual((0, "NO_JOB"), (code, line["result"]))
 
 
 class IntegrationAutoTests(unittest.TestCase):
