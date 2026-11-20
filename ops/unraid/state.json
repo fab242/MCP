@@ -1,0 +1,11 @@
+{
+  "state_schema": 1,
+  "apply_id": "2026-11-20-ausfuehrer",
+  "clients_add": [
+    {"sha256": "806b970efe35079d552178285284cbca58bc0a1bfa9906a28acfb1d824d40f3c", "projects": ["Delivery", "spotify-flex"]},
+    {"sha256": "f3058520669a0c70c88828a5fec5774280228986e5abfd5837dd0a03ed9bc228", "projects": ["sdui-ha"]}
+  ],
+  "clients_remove": [],
+  "containers": {},
+  "restart": []
+}
