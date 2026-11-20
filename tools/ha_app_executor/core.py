@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from tools.ha_executor.core import ExecutorError, MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES
 from .state import StateStore
 
+# The active target (see targets.py). Defaults are sdui-ha; targets.use() switches all of them.
 PROJECT = "sdui-ha"
 REPOSITORY = "fab242/SDUI"
 SLUG = "local_sdui_ha"
@@ -118,15 +119,72 @@ def check_candidate(candidate: dict, pin: Pin, host_version: str) -> None:
         raise ExecutorError("host_incompatible")
 
 
-def _allowed_file(name: str) -> bool:
+_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
+_BASE_PIN = re.compile(r"ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}")
+
+
+def _plain_parts(name: str, depth: int) -> bool:
     if len(name) > 200 or name != name.strip():
         return False
     parts = name.split("/")
-    if len(parts) > 6 or any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", p)
-                             or p in (".", "..", "__pycache__") for p in parts):
-        return False
-    return (name in {"config.yaml", "build.yaml", "Dockerfile", "bootstrap.py"}
-            or (name.startswith("app/") and name.endswith(".py")))
+    return len(parts) <= depth and all(_SEGMENT.fullmatch(p) and p not in (".", "..", "__pycache__") for p in parts)
+
+
+class SduiContract:
+    """Package contract of sdui-ha (unchanged since 0.1): a few root files plus app/**/*.py."""
+    required = frozenset({"config.yaml", "build.yaml", "Dockerfile", "bootstrap.py", "app/__init__.py", "app/main.py"})
+
+    @staticmethod
+    def allowed(name: str) -> bool:
+        if not _plain_parts(name, 6):
+            return False
+        return (name in {"config.yaml", "build.yaml", "Dockerfile", "bootstrap.py"}
+                or (name.startswith("app/") and name.endswith(".py")))
+
+    @staticmethod
+    def config_ok(config: dict, pin: "Pin", policy: "Policy") -> bool:
+        return not (type(config) is not dict or set(config) != CONFIG_KEYS
+                    or config["slug"] != "sdui_ha" or config["version"] != pin.version
+                    or type(config["arch"]) is not list or policy.architecture not in config["arch"]
+                    or any(type(a) is not str or a not in ARCHITECTURES for a in config["arch"])
+                    or config["hassio_api"] is not True or config["homeassistant_api"] is not True
+                    or config["init"] is not False or config["startup"] != "services"
+                    or config["boot"] != "auto" or config["ports"] != {"8099/tcp": 8109}
+                    or type(config["options"]) is not dict or type(config["schema"]) is not dict)
+
+
+class SpotifyFlexContract:
+    """Package contract of the Spotify Flex app: the whole app folder (rootfs, eq, icons, ...)."""
+    keys = frozenset({"name", "version", "slug", "description", "url", "arch", "init", "startup", "boot",
+                      "host_network", "ingress", "ingress_port", "panel_icon", "panel_title",
+                      "homeassistant_api", "hassio_api", "discovery", "map", "options", "schema"})
+    required = frozenset({"config.yaml", "build.yaml", "Dockerfile",
+                          "rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script", "rootfs/opt/flex/flex/server.py"})
+
+    @staticmethod
+    def allowed(name: str) -> bool:
+        return _plain_parts(name, 8) and ".bak" not in name.rsplit("/", 1)[-1]
+
+    @classmethod
+    def config_ok(cls, config: dict, pin: "Pin", policy: "Policy") -> bool:
+        # Everything else (options, schema, map, discovery, panel) is pinned by policy.config_digest.
+        return not (type(config) is not dict or set(config) != cls.keys
+                    or config["slug"] != "spotify_flex" or config["version"] != pin.version
+                    or type(config["arch"]) is not list or policy.architecture not in config["arch"]
+                    or any(type(a) is not str or a not in ARCHITECTURES for a in config["arch"])
+                    or config["hassio_api"] is not True or config["homeassistant_api"] is not True
+                    or config["init"] is not False or config["startup"] != "services"
+                    or config["boot"] != "auto" or config["host_network"] is not True
+                    or config["ingress"] is not True or config["ingress_port"] != 8099
+                    or type(config["map"]) is not list or type(config["options"]) is not dict
+                    or type(config["schema"]) is not dict)
+
+
+CONTRACT = SduiContract
+
+
+def _allowed_file(name: str) -> bool:
+    return CONTRACT.allowed(name)
 
 
 def verify_archive(data: bytes, pin: Pin, policy: Policy) -> dict:
@@ -165,19 +223,11 @@ def verify_archive(data: bytes, pin: Pin, policy: Policy) -> dict:
     for name in seen:
         if any("/".join(name.split("/")[:i]) in seen for i in range(1, len(name.split("/")))):
             raise ExecutorError("archive_entry_unsafe")
-    required = {"config.yaml", "build.yaml", "Dockerfile", "bootstrap.py", "app/__init__.py", "app/main.py"}
-    if not required <= files.keys():
+    if not CONTRACT.required <= files.keys():
         raise ExecutorError("archive_incomplete")
     config = strict_json(files["config.yaml"])
     build = strict_json(files["build.yaml"])
-    if (type(config) is not dict or set(config) != CONFIG_KEYS
-            or config["slug"] != "sdui_ha" or config["version"] != pin.version
-            or type(config["arch"]) is not list or policy.architecture not in config["arch"]
-            or any(type(a) is not str or a not in ARCHITECTURES for a in config["arch"])
-            or config["hassio_api"] is not True or config["homeassistant_api"] is not True
-            or config["init"] is not False or config["startup"] != "services"
-            or config["boot"] != "auto" or config["ports"] != {"8099/tcp": 8109}
-            or type(config["options"]) is not dict or type(config["schema"]) is not dict):
+    if not CONTRACT.config_ok(config, pin, policy):
         raise ExecutorError("app_config_invalid")
     if normalized_config_digest(config) != policy.config_digest:
         raise ExecutorError("app_policy_mismatch")
@@ -185,7 +235,7 @@ def verify_archive(data: bytes, pin: Pin, policy: Policy) -> dict:
         raise ExecutorError("build_invalid")
     bases = build["build_from"]
     if set(bases) != set(config["arch"]) or any(
-            type(value) is not str or not re.fullmatch(r"ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}", value)
+            type(value) is not str or not _BASE_PIN.fullmatch(value)
             for value in bases.values()):
         raise ExecutorError("build_unpinned")
     if digest(files["build.yaml"]) != policy.build_digest or digest(files["Dockerfile"]) != policy.dockerfile_digest:

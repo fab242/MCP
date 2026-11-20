@@ -11,12 +11,15 @@ from pathlib import Path
 import re
 import uuid
 
-from .core import ExecutorError, Pin, SLUG, strict_json
+from . import core
+from .core import ExecutorError, Pin, strict_json
 from .state import StateStore
 
 MAX_RESPONSE = 256 * 1024
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
+# Active target (targets.use() switches these).
 TARGET_STATE_DIRECTORY = "/data/sdui-ha-target"
+BACKUP_PREFIX = "sdui-ha-"
 TERMINAL_PHASES = {"JOB_SUCCEEDED", "JOB_FAILED"}
 PHASES = {"INTENT", "UNKNOWN", "PENDING", "JOB_SUCCEEDED", "JOB_FAILED"}
 
@@ -60,17 +63,17 @@ class SupervisorClient:
             connection.close()
 
     def app_info(self):
-        data = self._request("GET", "/addons/" + SLUG + "/info")
+        data = self._request("GET", "/addons/" + core.SLUG + "/info")
         # Never return options: manager responses can include passwords.
         keys = ("slug", "version", "state", "repository", "build", "auto_update")
-        if (data.get("slug") != SLUG or data.get("repository") != "local"
+        if (data.get("slug") != core.SLUG or data.get("repository") != "local"
                 or data.get("state") not in ("started", "stopped", "startup", "error")):
             raise ExecutorError("supervisor_target_invalid")
         return {key: data.get(key) for key in keys}
 
     def store_info(self):
-        data = self._request("GET", "/store/addons/" + SLUG)
-        if data.get("slug") != SLUG or data.get("repository") != "local":
+        data = self._request("GET", "/store/addons/" + core.SLUG)
+        if data.get("slug") != core.SLUG or data.get("repository") != "local":
             raise ExecutorError("supervisor_target_invalid")
         return {key: data.get(key) for key in ("slug", "repository", "version_latest", "available")}
 
@@ -124,14 +127,14 @@ class SupervisorClient:
         # Only JournaledSupervisor calls this after persisting INTENT.
         if action == "backup":
             return self._request("POST", "/backups/new/partial", {
-                "name": "sdui-ha-" + identifier(operation_id), "addons": [SLUG],
+                "name": BACKUP_PREFIX + identifier(operation_id), "addons": [core.SLUG],
                 "folders": [], "homeassistant": False, "background": True})
         if action == "update":
-            return self._request("POST", "/store/addons/" + SLUG + "/update", {
+            return self._request("POST", "/store/addons/" + core.SLUG + "/update", {
                 "backup": False, "background": True})
         if action == "restore":
             return self._request("POST", "/backups/" + identifier(backup_id) + "/restore/partial", {
-                "addons": [SLUG], "folders": [], "homeassistant": False, "background": True})
+                "addons": [core.SLUG], "folders": [], "homeassistant": False, "background": True})
         raise ExecutorError("supervisor_action_invalid")
 
 
@@ -142,7 +145,7 @@ class SupervisorJournal(StateStore):
         keys = {"schema", "operation_id", "target", "action", "pin", "backup_id", "phase", "job_id"}
         try:
             if (type(value) is not dict or set(value) != keys or type(value["schema"]) is not int
-                    or value["schema"] != 1 or value["target"] != SLUG
+                    or value["schema"] != 1 or value["target"] != core.SLUG
                     or value["action"] not in {"backup", "update", "restore"}
                     or value["phase"] not in PHASES):
                 raise ValueError()
@@ -168,7 +171,7 @@ class TargetState(StateStore):
         if type(value) is dict and not value:
             return
         if (type(value) is not dict or set(value) != {"target", "operation_id", "journal"}
-                or value.get("target") != SLUG
+                or value.get("target") != core.SLUG
                 or type(value.get("operation_id")) is not str
                 or not re.fullmatch(r"[0-9a-f]{32}", value["operation_id"])
                 or type(value.get("journal")) is not str
@@ -244,10 +247,10 @@ class JournaledSupervisor:
                 entries = backup.get("addons")
                 expected_version = info["version"] if action == "update" else pin.version
                 if (backup.get("slug") != backup_id or type(entries) is not list
-                        or not any(type(entry) is dict and entry.get("slug") == SLUG
+                        or not any(type(entry) is dict and entry.get("slug") == core.SLUG
                                    and entry.get("version") == expected_version for entry in entries)):
                     raise ExecutorError("supervisor_backup_invalid")
-            state = {"schema": 1, "operation_id": uuid.uuid4().hex, "target": SLUG,
+            state = {"schema": 1, "operation_id": uuid.uuid4().hex, "target": core.SLUG,
                      "action": action, "pin": asdict(pin), "backup_id": backup_id,
                      "phase": "INTENT", "job_id": None}
             self.target.write(self._binding(state))
@@ -295,7 +298,7 @@ class JournaledSupervisor:
             return self._result(state)
 
     def _binding(self, state):
-        return {"target": SLUG, "operation_id": state["operation_id"],
+        return {"target": core.SLUG, "operation_id": state["operation_id"],
                 "journal": str(self.journal.directory)}
 
     def _check_binding(self, state):

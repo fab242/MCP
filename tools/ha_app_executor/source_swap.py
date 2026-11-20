@@ -1,8 +1,8 @@
 """Resumable, journaled exchange of the fixed local app source folder.
 
-Only three names inside the fixed local app directory are ever touched, all of
-them derived from the operation identifier: the live folder ``sdui_ha``, a
-staging folder and a displaced folder. Every rename is journaled first; after a
+Only three names inside the target's app directory are ever touched, all of
+them derived from the operation identifier: the live folder (``sdui_ha`` or
+``spotify_flex``, see targets.py), a staging folder and a displaced folder. Every rename is journaled first; after a
 crash the filesystem plus journal decide the next step or the result is
 ``swap_state_unknown`` (never a guess, never a delete of the live folder).
 
@@ -26,9 +26,12 @@ import tarfile
 from tools.ha_executor.core import ExecutorError
 from .state import StateStore
 
+# Active target (targets.use() switches these). ADDONS_LOCAL is the folder that holds the
+# live folder; SCAN_ROOT is the whole mounted local app tree (None = parent of ADDONS_LOCAL).
 ADDONS_LOCAL = "/addons/local"
 LIVE_NAME = "sdui_ha"
 APP_SLUG = "sdui_ha"
+SCAN_ROOT = None
 OPERATION = re.compile(r"[0-9a-f]{32}\Z")
 MAX_TREE_FILES = 2000
 MAX_TREE_BYTES = 64 * 1024 * 1024
@@ -100,11 +103,19 @@ def files_digest(files: dict) -> str:
     return files_digest_from_pairs((name, hashlib.sha256(data).hexdigest()) for name, data in files.items())
 
 
+def _scan_root():
+    base = _base()
+    root = base.parent if SCAN_ROOT is None else Path(SCAN_ROOT)
+    if root != base and root not in base.parents:
+        raise ExecutorError("addons_path_invalid")
+    return root
+
+
 def slug_folders() -> list:
     """Every folder in the whole mounted local app tree (hidden ones included, like
-    Supervisor's own search) whose config declares slug sdui_ha; paths relative to it."""
+    Supervisor's own search) whose config declares the target's slug; paths relative to it."""
     import json
-    root = _base().parent
+    root = _scan_root()
     found, seen = [], 0
     for directory, subdirs, files in os.walk(root, followlinks=False):
         for name in subdirs:
@@ -136,8 +147,7 @@ def slug_folders() -> list:
 
 
 def live_relative() -> str:
-    base = _base()
-    return (base.relative_to(base.parent) / LIVE_NAME).as_posix()
+    return (_base() / LIVE_NAME).relative_to(_scan_root()).as_posix()
 
 
 def archive_tree(source, destination) -> None:
@@ -204,9 +214,7 @@ class SwapJournal(StateStore):
                     or not OPERATION.fullmatch(value["operation_id"])):
                 raise ValueError()
             suffix = value["operation_id"]
-            names = {"install": (".sdui_ha.new-" + suffix, ".sdui_ha.old-" + suffix),
-                     "restore": (".sdui_ha.back-" + suffix, ".sdui_ha.rej-" + suffix)}[value["direction"]]
-            if (value["staged"], value["displaced"]) != names:
+            if (value["staged"], value["displaced"]) != _names(value["direction"], suffix):
                 raise ValueError()
             if type(value["expected"]) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", value["expected"]):
                 raise ValueError()
@@ -215,8 +223,9 @@ class SwapJournal(StateStore):
 
 
 def _names(direction, suffix):
-    return ((".sdui_ha.new-" + suffix, ".sdui_ha.old-" + suffix) if direction == "install"
-            else (".sdui_ha.back-" + suffix, ".sdui_ha.rej-" + suffix))
+    prefix = "." + LIVE_NAME
+    return ((prefix + ".new-" + suffix, prefix + ".old-" + suffix) if direction == "install"
+            else (prefix + ".back-" + suffix, prefix + ".rej-" + suffix))
 
 
 class SourceSwap:
@@ -278,7 +287,7 @@ class SourceSwap:
             if tree_digest(live) != expected:
                 raise ExecutorError("swap_result_mismatch")
             if state["phase"] == "DONE":
-                # Supervisor would read a second config with slug sdui_ha from it.
+                # Supervisor would read a second config with the target's slug from it.
                 if _plain_directory(displaced):
                     # Only delete exactly the content that is preserved elsewhere.
                     if tree_digest(displaced) != retire_expected:
