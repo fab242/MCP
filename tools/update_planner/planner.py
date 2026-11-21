@@ -9,6 +9,7 @@ answer says so.
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from tools.private_release_candidate import CandidatePolicy, CandidateRejected
@@ -113,10 +114,24 @@ class Planner:
         return self._assess(entry, observation, {})
 
     def overview(self):
-        cache = {}
+        entries = list(self._projects.values())
+        # Fetch the container inventory once up front (thread-safely) so the
+        # per-project assessments below can run concurrently without racing on
+        # the shared drift cache.
+        cache = ({"containers": self._containers_snapshot()}
+                 if any(e.target == "unraid_container" for e in entries) else {})
+
+        def assess(entry):
+            return self._assess(entry, None, cache)
+
+        if len(entries) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(entries), 8)) as pool:
+                results = list(pool.map(assess, entries))
+        else:
+            results = [assess(e) for e in entries]
+
         rows = []
-        for entry in self._projects.values():
-            result = self._assess(entry, None, cache)
+        for entry, result in zip(entries, results):
             row = {"project_id": entry.project_id, "target": entry.target,
                    "status": result["status"],
                    "version": (result.get("release") or {}).get("version"),
@@ -205,12 +220,15 @@ class Planner:
         return {"status": state, "basis": basis, "installed_version": installed,
                 "reference_version": reference["version"], "authenticated": False}
 
+    def _containers_snapshot(self):
+        try:
+            return self._unraid.containers()
+        except Unavailable as exc:
+            return exc
+
     def _unraid_drift(self, entry, reference, basis, cache):
         if "containers" not in cache:
-            try:
-                cache["containers"] = self._unraid.containers()
-            except Unavailable as exc:
-                cache["containers"] = exc
+            cache["containers"] = self._containers_snapshot()
         containers = cache["containers"]
         if isinstance(containers, Unavailable):
             return {"status": "UNAVAILABLE", "basis": basis, "reasons": [containers.code]}

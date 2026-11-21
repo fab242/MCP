@@ -280,6 +280,15 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual("NO_SIGNED_RELEASE", rows["delivery"]["status"])
         self.safe(view)
 
+    def test_overview_preserves_project_order(self):
+        m1, m2 = manifest("readonly-mcp", "unraid_container"), manifest("second-mcp", "unraid_container")
+        p = self.planner({"readonly-mcp": [m1], "second-mcp": [m2]},
+                         {"readonly-mcp": candidate_of(m1)}, [container()])
+        view = p.overview()
+        self.assertEqual(list(PROJECTS), [r["project_id"] for r in view["projects"]])
+        self.assertEqual(1, self.unraid.calls)
+        self.safe(view)
+
     def test_overview_with_bridge_down_still_answers_every_project(self):
         view = self.planner(bridge_error=Unavailable("bridge_unavailable")).overview()
         self.assertEqual({"UNAVAILABLE"}, {r["status"] for r in view["projects"]})
