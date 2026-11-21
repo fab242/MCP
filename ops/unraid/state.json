@@ -1,19 +1,11 @@
 {
   "state_schema": 1,
-  "apply_id": "2026-11-20-spotify-flex-app",
-  "clients_add": [
-    {"sha256": "f3058520669a0c70c88828a5fec5774280228986e5abfd5837dd0a03ed9bc228", "projects": ["sdui-ha", "ha-spotify-flex-app"]}
-  ],
+  "apply_id": "2026-11-21-planner-overview",
+  "clients_add": [],
   "clients_remove": [],
-  "containers": {},
+  "containers": {
+    "mcp-update-planner": "ghcr.io/fab242/mcp-update-planner@sha256:cd25238802250b5905232bda3f55432ecd167551833add5d7ca0475065175090"
+  },
   "restart": [],
-  "projects_add": [
-    {
-      "project": "ha-spotify-flex-app",
-      "repository": "fab242/ha-spotify-flex-app",
-      "workflow": ".github/workflows/release.yml",
-      "event": "workflow_dispatch",
-      "max_asset_bytes": 8388608
-    }
-  ]
+  "projects_add": []
 }
