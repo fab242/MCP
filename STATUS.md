@@ -2,6 +2,11 @@
 
 ## Aktueller verifizierter Stand (13.11.2026, ergänzt 20.11.2026)
 
+- **21.11.2026 – Planer `update_overview` parallelisiert (Code, gemergt):**
+  - `overview()` fragt die Projekte jetzt **parallel** ab (`concurrent.futures.ThreadPoolExecutor`, max. 8 Worker) statt sequenziell; die Reihenfolge der Ergebniszeilen bleibt deterministisch. Die Unraid-Containerliste wird einmal vorab geholt (`_containers_snapshot`), der geteilte Drift-Cache wird nicht mehr nebenläufig verändert; `check()` bleibt unverändert (lazy). PR #104, gemergt als `3a45358`; Offline-Tests (neu `test_overview_preserves_project_order`) und CI (`validate`, `planner_bridge_local_images`, `sdk2_runtime`) grün.
+  - **Effekt:** ~42 s → ~10 s (Laufzeit des langsamsten Einzelprojekts), damit unter der 30-s-Grenze des Gateways; kein Gateway-Eingriff nötig, nützt allen Connectoren (claude.ai, ChatGPT, OpenCode).
+  - **Live offen:** Der Planer auf Unraid läuft noch mit dem Image vom 10.11.2026 (`sha256:d10c7b2b…`). Live-Update = GHCR-Veröffentlichung `mcp-update-planner` aus `main` `3a45358` (Gate `publish`, `AUTHORIZE_PRIVATE_UPDATE_PLANNER_GHCR_<sha>`) + `ops/unraid/state.json` auf den neuen Digest (Merge = Freigabe, `mcp-operator` erstellt neu). Beides braucht eigene Freigaben; der Code-Merge installiert nichts.
+
 - **20.11.2026 – OpenCode-Anbindung (live, Login belegt):**
   - **Gateway:** Optional erlaubt der OAuth-Gateway genau **einen** festen Loopback-Redirect für OpenCode (`OAUTH_OPENCODE_REDIRECT_URI`, exakt `http://127.0.0.1:<Port>/callback` oder `http://localhost:<Port>/callback`, Port 1024–65535, kein Wildcard). Ohne die Variable verhält er sich unverändert (nur claude.ai); Registrierung und Authorize prüfen dieselbe Allowlist. PR #100, Quellcommit `f37cb38`, gemergt als `9d36dc5`; Offline-Tests ergänzt.
   - **Einrichtung:** OpenCode-Server in `opencode.jsonc` mit fester `redirect_uri`/`callback_port` (Beispiel 19876), dann `/mcps` → Server wählen → Passphrase-Freigabe. Jede Ressource (`/mcp`, `/planner/mcp`) wird getrennt freigegeben; Credentials liegen außerhalb der Konfiguration. Details: `deploy/unraid-mcp/OAUTH_GATEWAY.md`.
