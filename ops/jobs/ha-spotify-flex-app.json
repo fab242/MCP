@@ -1,12 +1,12 @@
 {
   "job_schema": 1,
-  "job_id": "ha-spotify-flex-app-1-17-6-resolve-2",
+  "job_id": "ha-spotify-flex-app-install-20261123",
   "project_id": "ha-spotify-flex-app",
-  "action": "resolve",
+  "action": "install",
   "version": "1.17.6",
   "source_commit": "eb7f7cb6cba5581a921b6081fcfe623c8211e407",
   "digest": "sha256:34e676e9102f39455bbd47cab033c6731c461a5462fbd3a9dbfc054a8a49ce0c",
   "target": "ha_app",
   "artifact_name": "ha-spotify-flex-app-1.17.6.zip",
-  "operation_id": "57a34aeca0794d9c9be2bffda0b9e065"
+  "operation_id": ""
 }
