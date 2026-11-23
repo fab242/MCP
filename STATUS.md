@@ -1,11 +1,17 @@
 # MCP – Status
 
-## Aktueller verifizierter Stand (13.11.2026, ergänzt 20.11.2026)
+## Aktueller verifizierter Stand (13.11.2026, ergänzt 23.11.2026)
+
+- **23.11.2026 – Planer live auf dem parallelen Stand (belegt):**
+  - **Fehlversuch:** Der erste `ops/unraid/state.json`-Lauf `2026-11-21-planner-overview` brach am 21.11. um 09:47 ab, **bevor** ein Container angefasst wurde: `/status` meldete `"reason": "docker refused POST"`, `"result": "FAILED"`, `"rolled_back": []`. Ein leerer Rückweg heißt im Code `tools/mcp_operator/docker.py`/`state.py`, dass der Abbruch im `POST /images/create`, also beim Pull, lag. Ursache: `docker pull` des privaten Digests antwortete `denied: denied`; die GHCR-Anmeldung in `/root/.docker/config.json` war nicht mehr gültig. Ein fehlgeschlagener `apply_id` wird laut `MCP_OPERATOR.md` bewusst nicht wiederholt.
+  - **Behebung (Live, Eigentümer):** `docker login ghcr.io` und anschließender `docker pull` von `sha256:cd252388…` erfolgreich; das Image liegt seitdem lokal vor, der Operator überspringt den Pull.
+  - **Übernahme:** PR #107 (`ops/planner-overview-retry-20261123`) mit neuer `apply_id` `2026-11-23-planner-overview-retry` und unverändertem Digest gemergt als `2c58395`. `mcp-operator` übernahm: `"result": "APPLIED"`, `"changed": ["mcp-update-planner"]`, kein Rollback. `docker inspect` bestätigt `ghcr.io/fab242/mcp-update-planner@sha256:cd252388…`. Der Planer läuft damit erstmals auf dem Stand aus `main` `3a45358` (PR #104).
+  - **Noch nicht belegt:** Die tatsächliche Laufzeit von `update_overview` über den Gateway (erwartet ~10 s statt 42,2 s, Ziel unter der 30-s-Grenze). Messung über claude.ai/OpenCode steht aus.
 
 - **21.11.2026 – Planer `update_overview` parallelisiert (Code, gemergt):**
   - `overview()` fragt die Projekte jetzt **parallel** ab (`concurrent.futures.ThreadPoolExecutor`, max. 8 Worker) statt sequenziell; die Reihenfolge der Ergebniszeilen bleibt deterministisch. Die Unraid-Containerliste wird einmal vorab geholt (`_containers_snapshot`), der geteilte Drift-Cache wird nicht mehr nebenläufig verändert; `check()` bleibt unverändert (lazy). PR #104, gemergt als `3a45358`; Offline-Tests (neu `test_overview_preserves_project_order`) und CI (`validate`, `planner_bridge_local_images`, `sdk2_runtime`) grün.
   - **Effekt:** ~42 s → ~10 s (Laufzeit des langsamsten Einzelprojekts), damit unter der 30-s-Grenze des Gateways; kein Gateway-Eingriff nötig, nützt allen Connectoren (claude.ai, ChatGPT, OpenCode).
-  - **Live offen:** Der Planer auf Unraid läuft noch mit dem Image vom 10.11.2026 (`sha256:d10c7b2b…`). Live-Update = GHCR-Veröffentlichung `mcp-update-planner` aus `main` `3a45358` (Gate `publish`, `AUTHORIZE_PRIVATE_UPDATE_PLANNER_GHCR_<sha>`) + `ops/unraid/state.json` auf den neuen Digest (Merge = Freigabe, `mcp-operator` erstellt neu). Beides braucht eigene Freigaben; der Code-Merge installiert nichts.
+  - **Live (inzwischen erledigt, siehe Eintrag 23.11.2026):** Der Planer lief bis zum 23.11.2026 auf dem Image vom 10.11.2026 (`sha256:d10c7b2b…`). Das Live-Update erfolgte über die GHCR-Veröffentlichung `mcp-update-planner` aus `main` `3a45358` und `ops/unraid/state.json` auf den neuen Digest (`2026-11-23-planner-overview-retry`, gemergt als `2c58395`); der erste Versuch am 21.11. scheiterte am fehlenden GHCR-Zugang des Operators.
 
 - **20.11.2026 – OpenCode-Anbindung (live, Login belegt):**
   - **Gateway:** Optional erlaubt der OAuth-Gateway genau **einen** festen Loopback-Redirect für OpenCode (`OAUTH_OPENCODE_REDIRECT_URI`, exakt `http://127.0.0.1:<Port>/callback` oder `http://localhost:<Port>/callback`, Port 1024–65535, kein Wildcard). Ohne die Variable verhält er sich unverändert (nur claude.ai); Registrierung und Authorize prüfen dieselbe Allowlist. PR #100, Quellcommit `f37cb38`, gemergt als `9d36dc5`; Offline-Tests ergänzt.
