@@ -1,6 +1,13 @@
 # MCP – Status
 
-## Aktueller verifizierter Stand (13.11.2026, ergänzt 23.11.2026)
+## Aktueller verifizierter Stand (13.11.2026, ergänzt 24.11.2026)
+
+- **24.11.2026 – Spotify Flex neu installiert, App-Ausführer wieder `AUTO_DONE` (belegt):**
+  - **Befund:** Spotify Flex (`local_spotify_flex`) war in HA nicht mehr installiert (Zeitpunkt und Auslöser nicht belegt; in der automatischen Sicherung `37f0effa` vom 22.11. noch 1.17.6, in `090e4e5c` vom 23.11. nicht mehr enthalten). Der Install-Auftrag aus PR #111 scheiterte deshalb am 23.11. mit `supervisor_target_invalid`; der App-Ausführer stand in HA auf „Fehler“. Die älteren `bridge_forbidden`-Zeilen im Log stammen vom ersten Start am 20.11. vor der Client-Freischaltung, nicht von heute.
+  - **Behebung:** Fab installierte Spotify Flex 1.17.6 über den lokalen Store neu (läuft, `started`). Ein `install`-Auftrag ist danach nicht mehr ausführbar (`install_precondition`: Live-Version = Pin); daher stellt PR #112 (`f6b2320`) `ops/jobs/ha-spotify-flex-app.json` auf `check` 1.17.6 (`job_id` `ha-spotify-flex-app-1-17-6-check-20261124`).
+  - **Nachweis:** App-Ausführer 0.3.1 (Start mit Freigabe) → `AUTO_DONE`: `sdui-ha` 1.0.15 `IDENTICAL`, `ha-spotify-flex-app` 1.17.6 `IDENTICAL`. Update-Ausführer 0.3.0: Delivery `IDENTICAL` (`AUTO_DONE`).
+  - **Einordnung:** Beide Ausführer sind Einmal-Apps (`startup: once`, `boot: manual`); „Gestoppt“ nach einem Lauf ist der Normalzustand, „Fehler“ heißt nur, dass der letzte Lauf fehlschlug.
+  - **Teilsicherungen:** Löschen von `11d9f3ba`/`fd247e6b` über HA-MCP abgelehnt (`enable_snapshot_delete=false`, Schalter in den HA-MCP-Einstellungen). Eine App-Teilwiederherstellung aus einer Vollsicherung lehnte das Werkzeug ab (`restore_database` muss bei Supervisor zur Sicherung passen).
 
 - **23.11.2026 – Planer live auf dem parallelen Stand (belegt):**
   - **Fehlversuch:** Der erste `ops/unraid/state.json`-Lauf `2026-11-21-planner-overview` brach am 21.11. um 09:47 ab, **bevor** ein Container angefasst wurde: `/status` meldete `"reason": "docker refused POST"`, `"result": "FAILED"`, `"rolled_back": []`. Ein leerer Rückweg heißt im Code `tools/mcp_operator/docker.py`/`state.py`, dass der Abbruch im `POST /images/create`, also beim Pull, lag. Ursache: `docker pull` des privaten Digests antwortete `denied: denied`; die GHCR-Anmeldung in `/root/.docker/config.json` war nicht mehr gültig. Ein fehlgeschlagener `apply_id` wird laut `MCP_OPERATOR.md` bewusst nicht wiederholt.
