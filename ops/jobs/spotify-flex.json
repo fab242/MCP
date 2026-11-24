@@ -1,0 +1,12 @@
+{
+  "job_schema": 1,
+  "job_id": "spotify-flex-1-0-2-check",
+  "project_id": "spotify-flex",
+  "action": "check",
+  "version": "1.0.2",
+  "source_commit": "ad8e7734af630ce48b65736bdb2ccdadb14df8f4",
+  "digest": "sha256:efd7a445cafe9838239fffb8b0dd9f30de4f17bb8c132e28c96dd2960cdbb5c6",
+  "target": "ha_integration",
+  "artifact_name": "spotify-flex-1.0.2.zip",
+  "operation_id": ""
+}
